@@ -51,6 +51,7 @@ Key invariants:
 - Trace writes use `.tmp`→rename pattern; `EvalMemory.fsck()` cleans orphans.
 - SQLite must be opened with `PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000`.
 - Promotion gates run async via `ThreadPoolExecutor`; timeouts defer (don't fail) the candidate.
+- Gates never call `eval_fn` themselves: they judge the shared `SceneTrials`. Anything that adds looks, scenes, or model pairs has to take its share of `TrialPlan.alpha`, or the 5% guarantee in the README breaks.
 - The policy server's `/judge` endpoint is reused for semantic critic and LLM cluster summarization.
 
 ## AlphaBrain Architecture

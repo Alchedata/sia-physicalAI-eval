@@ -7,7 +7,7 @@ import pytest
 from sepa_eval.evalfn import make_libero_eval_fn, make_random_policy_fn, resolve_policy_fn
 from sepa_eval.evalfn.libero_eval_fn import _step
 from sepa_eval.memory.schema import CandidateTask
-from sepa_eval.promotion.gates import GateOutcome, SolvabilityGate
+from sepa_eval.promotion import GateOutcome, SceneTrials, SolvabilityGate, TrialPlan
 
 # ---------------------------------------------------------------------------
 # Fakes (mirror test_libero_replay.py conventions)
@@ -101,6 +101,37 @@ def test_eval_fn_returns_success_rate_and_matches_gate_contract():
     assert sr == 1.0
 
 
+@pytest.mark.parametrize(("benchmark", "limit"), [("libero_spatial", 220), ("libero_10", 520)])
+def test_step_limit_defaults_to_the_suites_own(benchmark, limit):
+    env = FakeEnv(succeed_at=None)
+    eval_fn = make_libero_eval_fn(make_random_policy_fn(), settle_steps=0, env_factory=make_env_factory(env))
+    assert eval_fn(make_candidate(benchmark=benchmark), "m", 1) == 0.0
+    assert len(env.actions) == limit
+
+
+def test_unknown_suite_needs_an_explicit_step_limit():
+    eval_fn = make_libero_eval_fn(make_random_policy_fn(), env_factory=make_env_factory(FakeEnv()))
+    with pytest.raises(ValueError, match="No step limit"):
+        eval_fn(make_candidate(benchmark="my_suite"), "m", 1)
+
+
+def test_topping_up_runs_goes_on_with_the_next_start_states(caplog):
+    caplog.set_level("WARNING", logger="sepa_eval")
+    env = FakeEnv(succeed_at=1)
+    states = [[float(i)] * 30 for i in range(5)]
+    eval_fn = make_libero_eval_fn(
+        make_random_policy_fn(),
+        settle_steps=0,
+        env_factory=lambda benchmark, instruction: {"env": env, "instruction": "x", "init_states": states},
+    )
+    eval_fn(make_candidate(), "m", 2)
+    eval_fn(make_candidate(), "m", 3, first_trial=2)
+    assert [s[0] for s in env.set_state_calls] == [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert not caplog.records
+    eval_fn(make_candidate(), "m", 1, first_trial=5)
+    assert "not independent" in caplog.text
+
+
 def test_eval_fn_zero_sr_when_never_done():
     env = FakeEnv(succeed_at=None)
     eval_fn = make_libero_eval_fn(
@@ -164,8 +195,9 @@ def test_eval_fn_feeds_solvability_gate():
     eval_fn = make_libero_eval_fn(
         make_random_policy_fn(), max_steps=10, settle_steps=0, env_factory=make_env_factory(env)
     )
-    gate = SolvabilityGate(n_trials=3, min_sr=0.5)
-    result = gate.evaluate(make_candidate(), eval_fn=eval_fn, model_ids=["m1"])
+    candidate = make_candidate()
+    trials = SceneTrials(candidate, eval_fn, ["m1"], TrialPlan(looks=(3,)))
+    result = SolvabilityGate(min_sr=0.5).evaluate(candidate, trials=trials)
     assert result.outcome == GateOutcome.PASS
     assert result.evidence["best_sr"] == 1.0
 
@@ -246,24 +278,22 @@ def test_cli_promote_real_eval_reaches_gates_and_persists_status(real_memory_dir
     monkeypatch.setattr(evalfn_pkg, "make_libero_eval_fn", fake_make_libero_eval_fn)
 
     tmp_path, task_id = real_memory_dir
-    rc = _run_cli(
-        [
-            "--memory-dir",
-            str(tmp_path),
-            "promote",
-            "--status",
-            "candidate,deferred",
-            "--real-eval",
-            "libero",
-            "--policy",
-            "random",
-            "--gate-trials",
-            "2",
-        ]
-    )
+    rc = _run_cli([
+        "--memory-dir",
+        str(tmp_path),
+        "promote",
+        "--status",
+        "candidate,deferred",
+        "--real-eval",
+        "libero",
+        "--policy",
+        "random",
+        "--gate-trials",
+        "20",
+    ])
     assert rc == 0
     assert calls, "real eval_fn was never invoked by the gates"
-    assert calls[0] == (task_id, "random-policy", 2)
+    assert calls[0] == (task_id, "random-policy", 20)
 
     import sqlite3
 
@@ -274,6 +304,29 @@ def test_cli_promote_real_eval_reaches_gates_and_persists_status(real_memory_dir
     conn.close()
     assert status == "rejected"
     assert json.loads(evidence)["SolvabilityGate"]["best_sr"] == 0.0
+
+
+def test_cli_undecided_scene_can_get_more_runs(real_memory_dir, monkeypatch, capsys):
+    import sepa_eval.evalfn as evalfn_pkg
+
+    calls = []
+
+    def fake_make_libero_eval_fn(policy_fn, **kwargs):
+        def eval_fn(candidate=None, model_id="default", n_trials=1, first_trial=0):
+            calls.append((model_id, first_trial, n_trials))
+            return {"a": 0.7, "b": 0.4}[model_id]
+
+        return eval_fn
+
+    monkeypatch.setattr(evalfn_pkg, "make_libero_eval_fn", fake_make_libero_eval_fn)
+    promote = ["--memory-dir", str(real_memory_dir[0]), "promote", "--real-eval", "libero", "--models", "a,b"]
+    assert _run_cli([*promote, "--status", "deferred", "--gate-trials", "20"]) == 0
+    assert "undecided: 1" in (out := capsys.readouterr().out)
+    assert "--status undecided" in out
+
+    assert _run_cli([*promote, "--status", "undecided", "--gate-trials", "200"]) == 0
+    assert "promoted: 1" in capsys.readouterr().out
+    assert calls == [("a", 0, 20), ("b", 0, 20), ("a", 20, 180), ("b", 20, 180)]
 
 
 def test_cli_promote_default_behaviour_unchanged(real_memory_dir):

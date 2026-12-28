@@ -103,7 +103,7 @@ def _build_real_eval(args) -> tuple:
 
     eval_fn = make_libero_eval_fn(
         policy_fn,
-        max_steps=int(getattr(args, "max_steps", None) or 60),
+        max_steps=getattr(args, "max_steps", None),
     )
     models_arg = getattr(args, "models", None)
     model_ids = [m.strip() for m in models_arg.split(",") if m.strip()] if models_arg else [default_model_id]
@@ -111,8 +111,19 @@ def _build_real_eval(args) -> tuple:
     return eval_fn, model_ids
 
 
-def _make_gates(memory_dir: str, gate_trials: int | None = None) -> list:
-    """Instantiate the five promotion gates, optionally overriding eval-trial counts."""
+def _run_counts(text: str) -> tuple[int, ...]:
+    """Parse ``--gate-trials``: "50" or "20,50"."""
+    try:
+        looks = tuple(int(n) for n in text.split(","))
+        if looks[0] < 1 or list(looks) != sorted(set(looks)):
+            raise ValueError
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected increasing run counts such as 50 or 20,50, got {text!r}") from None
+    return looks
+
+
+def _make_pipeline(memory_dir: str, gate_trials: tuple[int, ...] | None = None, run_inline: bool = False):
+    """Promotion pipeline with the five gates, optionally with other numbers of runs per model."""
     from sepa_eval.promotion.gates import (  # type: ignore
         DiscriminativePowerGate,
         HumanReviewGate,
@@ -120,15 +131,20 @@ def _make_gates(memory_dir: str, gate_trials: int | None = None) -> list:
         ReproducibilityGate,
         SolvabilityGate,
     )
+    from sepa_eval.promotion.pipeline import PromotionPipeline  # type: ignore
+    from sepa_eval.promotion.trials import TrialPlan
 
-    trial_kwargs = {"n_trials": gate_trials} if gate_trials else {}
-    return [
-        SolvabilityGate(**trial_kwargs),
-        ReproducibilityGate(**trial_kwargs),
-        RedundancyGate(),
-        DiscriminativePowerGate(**trial_kwargs),
-        HumanReviewGate(queue_path=os.path.join(memory_dir, "human_review_queue.jsonl")),
-    ]
+    return PromotionPipeline(
+        gates=[
+            SolvabilityGate(),
+            ReproducibilityGate(),
+            RedundancyGate(),
+            DiscriminativePowerGate(),
+            HumanReviewGate(queue_path=os.path.join(memory_dir, "human_review_queue.jsonl")),
+        ],
+        plan=TrialPlan(looks=gate_trials) if gate_trials else None,
+        run_inline=run_inline,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +154,7 @@ def _make_gates(memory_dir: str, gate_trials: int | None = None) -> list:
 
 def cmd_demo(args) -> int:
     from sepa_eval.demo import run_demo
+    from sepa_eval.stats import wilson_interval
 
     logger.setLevel(logging.ERROR)  # the summary below replaces the per-gate log lines
     if args.memory_dir:
@@ -155,16 +172,21 @@ def cmd_demo(args) -> int:
         print(f"ERROR: {result.cycle.error}", file=sys.stderr)
         return 1
 
-    def rates(sr: dict) -> str:
-        return "  ".join(f"{m} {v:>4.0%}" for m, v in sorted(sr.items(), reverse=True))
+    def rates(sr: dict, runs: dict) -> str:
+        cells = []
+        for model, rate in sorted(sr.items(), reverse=True):
+            low, high = wilson_interval(round(rate * runs[model]), runs[model])
+            cells.append(f"{model} {rate:>4.0%} {f'[{low:.0%}, {high:.0%}]':<12}")
+        return "  ".join(cells).rstrip()
 
-    print("Toy 2D reaching task with two hand-written policies (not a robot simulator).\n")
-    print(f"1. Evaluate   success on the base task:  {rates(result.base_success)}")
+    print("Toy 2D reaching task with two hand-written policies (not a robot simulator).")
+    print("Brackets hold the 95% interval of a success rate.\n")
+    print(f"1. Evaluate   success on the base task:  {rates(result.base_success, result.base_runs)}")
     print(f"2. Diagnose   failures by type:  {', '.join(f'{k} {v}' for k, v in result.failure_types.items())}")
     print(f"3. Mutate     {result.cycle.candidates_generated} new scenes from the clustered failures")
     print("4. Validate   every scene goes through the promotion gates:\n")
     for c in result.candidates:
-        print(f"   {c['status']:<9} {c['mutation']:<17} {rates(c['success_rate'])}")
+        print(f"   {c['status']:<9} {c['mutation']:<17} {rates(c['success_rate'], c['runs'])}")
     print(f"\n   {result.cycle.candidates_promoted} of {result.cycle.candidates_generated} promoted")
     print(f"\nReport:   {result.report_path}")
     print(f"Explore:  sepa-eval --memory-dir {out} status")
@@ -211,10 +233,7 @@ def cmd_run(args) -> int:
     # Optional promotion pipeline
     promotion_pipeline = None
     try:
-        from sepa_eval.promotion.pipeline import PromotionPipeline  # type: ignore
-
-        gates = _make_gates(memory_dir, gate_trials=getattr(args, "gate_trials", None))
-        promotion_pipeline = PromotionPipeline(gates=gates)
+        promotion_pipeline = _make_pipeline(memory_dir, gate_trials=getattr(args, "gate_trials", None))
     except ImportError:
         logger.warning("PromotionPipeline not available; promote step will be skipped.")
 
@@ -270,7 +289,10 @@ def cmd_run(args) -> int:
 
     print(f"\nCycle ID      : {result.cycle_id}")
     print(f"Steps         : {', '.join(result.steps_completed)}")
-    print(f"Candidates    : {result.candidates_generated} generated, {result.candidates_promoted} promoted")
+    print(
+        f"Candidates    : {result.candidates_generated} generated, {result.candidates_promoted} promoted, "
+        f"{result.candidates_undecided} undecided"
+    )
     for error in result.mutation_errors:
         print(f"No candidates : {error}")
     print(f"Saturated tasks: {result.tasks_saturated}")
@@ -330,10 +352,15 @@ def cmd_promote(args) -> int:
     memory_dir = _resolve_memory_dir(args)
     memory = _make_memory(memory_dir)
 
-    try:
-        from sepa_eval.promotion.pipeline import PromotionPipeline  # type: ignore
+    # Optional real-simulator eval_fn (--real-eval / --policy).
+    eval_fn, model_ids = _build_real_eval(args)
 
-        gates = _make_gates(memory_dir, gate_trials=getattr(args, "gate_trials", None))
+    # run_inline: main-thread gate execution — glfw offscreen rendering on macOS
+    # crashes (SIGTRAP) when the env is created/stepped from a worker thread.
+    try:
+        pipeline = _make_pipeline(
+            memory_dir, gate_trials=getattr(args, "gate_trials", None), run_inline=eval_fn is not None
+        )
     except ImportError as exc:
         print(
             f"ERROR: PromotionPipeline not available: {exc}\n" "Install optional promotion dependencies.",
@@ -342,12 +369,6 @@ def cmd_promote(args) -> int:
         memory.close()
         return 1
 
-    # Optional real-simulator eval_fn (--real-eval / --policy).
-    eval_fn, model_ids = _build_real_eval(args)
-
-    # run_inline: main-thread gate execution — glfw offscreen rendering on macOS
-    # crashes (SIGTRAP) when the env is created/stepped from a worker thread.
-    pipeline = PromotionPipeline(gates=gates, run_inline=eval_fn is not None)
     gate_kwargs: dict = {}
     if eval_fn is not None:
         gate_kwargs["eval_fn"] = eval_fn
@@ -365,7 +386,7 @@ def cmd_promote(args) -> int:
         cur = memory._conn.execute(
             f"""
             SELECT task_id, benchmark, instruction, scene_config,
-                   mutation_lineage, promotion_status, created_at
+                   mutation_lineage, promotion_status, created_at, promotion_evidence
             FROM tasks WHERE promotion_status IN ({placeholders})
             """,
             statuses,
@@ -384,6 +405,7 @@ def cmd_promote(args) -> int:
                     mutation_params={},
                     promotion_status=row[5] or "candidate",
                     created_at=row[6],
+                    promotion_evidence=json.loads(row[7]) if row[7] else {},
                 )
             )
     except Exception as exc:
@@ -400,7 +422,12 @@ def cmd_promote(args) -> int:
     counts: dict[str, int] = {}
     for candidate in candidates:
         try:
-            status, evidence = pipeline.run(candidate, **gate_kwargs)
+            status, evidence = pipeline.run(
+                candidate,
+                n_scenes=len(candidates),
+                previous=candidate.promotion_evidence.get("runs"),  # an undecided scene keeps the runs it has
+                **gate_kwargs,
+            )
         except Exception as exc:
             print(f"ERROR promoting {candidate.task_id}: {exc}", file=sys.stderr)
             counts["error"] = counts.get("error", 0) + 1
@@ -413,6 +440,8 @@ def cmd_promote(args) -> int:
 
     summary = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "nothing to do"
     print(f"Promotion results — {summary}")
+    if counts.get("undecided"):
+        print("Undecided scenes need more runs: repeat with --status undecided and a higher --gate-trials.")
 
     if eval_fn is not None and hasattr(eval_fn, "close"):
         eval_fn.close()
@@ -565,7 +594,7 @@ def cmd_status(args) -> int:
             cur = memory._conn.execute(f"SELECT COUNT(*) FROM {table}")
             stats[label] = cur.fetchone()[0]
 
-        for status in ("seed", "candidate", "promoted", "rejected", "deferred", "archived"):
+        for status in ("seed", "candidate", "promoted", "rejected", "undecided", "deferred", "archived"):
             cur = memory._conn.execute("SELECT COUNT(*) FROM tasks WHERE promotion_status = ?", (status,))
             stats[f"tasks_{status}"] = cur.fetchone()[0]
 
@@ -670,6 +699,22 @@ def _ci_check(memory, model_id: str | None = None) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _counts(row: dict | None) -> tuple[int, int] | None:
+    """(successes, runs) of a model_task_results row, or None if it holds no usable number."""
+    if not row or row["success_rate"] is None or not row["n_trials"]:
+        return None
+    return round(row["success_rate"] * row["n_trials"]), row["n_trials"]
+
+
+def _rate_text(row: dict | None) -> str:
+    from sepa_eval.stats import wilson_interval
+
+    if counts := _counts(row):
+        low, high = wilson_interval(*counts)
+        return f"{counts[0] / counts[1]:.2f} [{low:.2f}, {high:.2f}]"
+    return f"{row['success_rate']:.2f}" if row and row["success_rate"] is not None else "—"
+
+
 def cmd_diff(args) -> int:
     """Compare per-task success rate between two model checkpoints."""
     memory_dir = _resolve_memory_dir(args)
@@ -681,7 +726,7 @@ def cmd_diff(args) -> int:
     try:
         cur = memory._conn.execute(
             """
-            SELECT task_id, benchmark, success_rate
+            SELECT task_id, benchmark, success_rate, n_trials
             FROM model_task_results
             WHERE model_id = ?
             ORDER BY task_id
@@ -692,7 +737,7 @@ def cmd_diff(args) -> int:
 
         cur = memory._conn.execute(
             """
-            SELECT task_id, benchmark, success_rate
+            SELECT task_id, benchmark, success_rate, n_trials
             FROM model_task_results
             WHERE model_id = ?
             ORDER BY task_id
@@ -711,40 +756,47 @@ def cmd_diff(args) -> int:
         memory.close()
         return 0
 
-    print(f"\nSuccess Rate Comparison: {model_a}  vs  {model_b}")
-    print(f"{'task_id':<38} {'benchmark':<20} {model_a:<12} {model_b:<12} {'delta':>8}")
-    print("-" * 95)
+    from sepa_eval.stats import fisher_p_value, gap_interval
 
-    regressions = 0
+    # The 5% chance of a false alarm is shared by all tasks that both models ran.
+    compared = {t for t in set(rows_a) & set(rows_b) if all(_counts(rows[t]) for rows in (rows_a, rows_b))}
+    alpha = 0.05 / max(1, len(compared))
+
+    print(f"\nSuccess Rate Comparison: {model_a}  vs  {model_b}   (brackets: 95% interval)")
+    print(f"{'task_id':<38} {'benchmark':<20} {model_a:<18} {model_b:<18} delta")
+    print("-" * 125)
+
+    regressions = unclear = 0
     for task_id in all_tasks:
         ra = rows_a.get(task_id)
         rb = rows_b.get(task_id)
-        sr_a = ra["success_rate"] if ra else None
-        sr_b = rb["success_rate"] if rb else None
         benchmark = (ra or rb or {}).get("benchmark", "")
 
-        if sr_a is not None and sr_b is not None:
-            delta = sr_b - sr_a
-            flag = "▼" if delta < -0.05 else ("▲" if delta > 0.05 else " ")
-            if delta < -0.05:
-                regressions += 1
-            delta_str = f"{flag}{delta:+.2f}"
-        else:
-            delta_str = "N/A"
+        delta_str = "N/A"
+        if task_id in compared:
+            a, b = _counts(ra), _counts(rb)
+            delta = b[0] / b[1] - a[0] / a[1]
+            low, high = gap_interval(b, a)
+            delta_str = f"{delta:+.2f} [{low:+.2f}, {high:+.2f}]"
+            if abs(delta) > 0.05:
+                if fisher_p_value(a, b) > alpha:
+                    unclear += 1
+                    delta_str = f" {delta_str}  could be chance"
+                else:
+                    regressions += delta < 0
+                    delta_str = f"{'▼' if delta < 0 else '▲'}{delta_str}"
+            else:
+                delta_str = f" {delta_str}"
 
-        print(
-            f"{task_id:<38} "
-            f"{benchmark:<20} "
-            f"{(f'{sr_a:.2f}' if sr_a is not None else '—'):<12} "
-            f"{(f'{sr_b:.2f}' if sr_b is not None else '—'):<12} "
-            f"{delta_str:>8}"
-        )
+        print(f"{task_id:<38} {benchmark:<20} {_rate_text(ra):<18} {_rate_text(rb):<18} {delta_str}")
 
     print()
     if regressions:
-        print(f"⚠  {regressions} task(s) regressed (SR drop > 0.05) in {model_b} vs {model_a}")
+        print(f"⚠  {regressions} task(s) regressed (SR drop > 0.05, more than chance) in {model_b} vs {model_a}")
     else:
         print("✓  No significant regressions detected.")
+    if unclear:
+        print(f"   {unclear} task(s) differ by more than 0.05 but have too few runs to tell.")
 
     memory.close()
     return 1 if regressions and getattr(args, "fail_on_regression", False) else 0
@@ -833,18 +885,19 @@ def _add_real_eval_args(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--gate-trials",
         dest="gate_trials",
-        type=int,
+        type=_run_counts,
         default=None,
-        metavar="N",
-        help="Override n_trials for Solvability/Reproducibility/DiscriminativePower gates.",
+        metavar="N[,N...]",
+        help="Runs per model on a scene. With several numbers, decide at the first one that settles it, "
+        "else run on up to the next (default: 20,50).",
     )
     p.add_argument(
         "--max-steps",
         dest="max_steps",
         type=int,
-        default=60,
+        default=None,
         metavar="N",
-        help="Max env steps per real-eval episode (default: 60).",
+        help="Max env steps per real-eval episode (default: the LIBERO suite's own limit, 220 to 520).",
     )
 
 

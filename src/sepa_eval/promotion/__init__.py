@@ -17,6 +17,7 @@ from sepa_eval.promotion.gates import (
 )
 from sepa_eval.promotion.human_review_queue import HumanReviewQueue
 from sepa_eval.promotion.pipeline import PromotionPipeline
+from sepa_eval.promotion.trials import SceneTrials, TrialPlan
 
 __all__ = [
     "DiscriminativePowerGate",
@@ -27,5 +28,7 @@ __all__ = [
     "PromotionPipeline",
     "RedundancyGate",
     "ReproducibilityGate",
+    "SceneTrials",
     "SolvabilityGate",
+    "TrialPlan",
 ]

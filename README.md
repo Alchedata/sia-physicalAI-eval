@@ -15,7 +15,7 @@
   <img src="https://raw.githubusercontent.com/Alchedata/sia-physicalAI-eval/main/assets/data_flywheel.png" width="72%" alt="SEPA-Eval Closed-Loop Data Flywheel"/>
 </p>
 
-**SEPA-Eval** turns a static robot benchmark into a living one. It records rollout failures, clusters them, mutates those scenes into new variants, and promotes only the variants that pass its gates: some model can solve them, and they separate good models from bad ones.
+**SEPA-Eval** turns a static robot benchmark into a living one. It records rollout failures, clusters them, mutates those scenes into new variants, and promotes only the variants that pass its gates: some model can solve them, and they separate good models from bad ones by more than chance.
 
 ```bash
 pip install git+https://github.com/Alchedata/sia-physicalAI-eval
@@ -46,6 +46,7 @@ SEPA-Eval goes after all three by making the benchmark itself an output of the e
 - **Failure mining** — heuristic detectors (timeout, out-of-reach, grasp, contact dynamics, recovery, pose, distractor, language) feed into DBSCAN clustering over compact trace embeddings
 - **Scenario mutation** — pose perturbation, material swap, distractor injection, instruction paraphrase, and horizon extension operators generate harder task candidates from failure seeds
 - **Critic ensemble** — semantic critic (VLM judge), safety critic (force/collision heuristics), and robustness critic score the failed traces
+- **Error bars** — every success rate comes with a 95% interval, and a scene is accepted only if the gap between two models is unlikely to be chance; close calls end as `undecided` and can get more runs
 - **Promotion pipeline** — async gate execution with configurable timeouts; evidence recorded per task; human review queue for borderline decisions
 - **Hard-case export** — failed episodes exported as `jsonl` or LeRobot-style parquet datasets, for use as training data
 - **Self-evolution loop** — a single orchestrator command runs the full Evaluate → Diagnose → Generate → Validate → Promote → Report cycle
@@ -65,7 +66,7 @@ The closed-loop pipeline runs six stages on every evolution cycle:
 1. **Evaluate** — run your policies through an `eval_fn` you provide (one for LIBERO is included); record structured rollout traces
 2. **Diagnose** — classify failures by type and cluster traces with DBSCAN to extract reproducible failure seeds
 3. **Generate** — apply mutation operators to failure seeds to produce harder task candidates
-4. **Validate** — roll candidates out through the promotion gates (solvable, reproducible, not redundant, discriminative); defer on timeout rather than hard-fail. Critics score the failed traces
+4. **Validate** — roll candidates out through the promotion gates (solvable, reproducible, not redundant, discriminative), with more runs where the first ones do not settle it; defer on timeout rather than hard-fail. Critics score the failed traces
 5. **Promote** — admit candidates that clear all gates into the live benchmark distribution; log evidence per task
 6. **Report** — surface capability frontiers, saturation signals, and model comparison across evolved benchmark slices
 
@@ -79,13 +80,14 @@ src/sepa_eval/
   mining/         FailureStepDetector, DBSCAN clustering, seed extraction
   mutation/       PosePerturbation, MaterialSwap, DistractorAdd, InstructionParaphrase, HorizonExtension
   critics/        Semantic critic (VLM), safety critic, robustness critic
-  promotion/      Validation pipeline, promotion gates, human review queue
+  promotion/      Validation pipeline, promotion gates, run budget, human review queue
   evalfn/         LIBERO eval_fn and policy adapters (random, WebSocket, AlphaBrain)
   replay/         LIBERO init-state replay for mutated scene configs
   orchestrator/   Self-evolution loop
   exporter/       Hard-case dataset export (jsonl + LeRobot parquet)
   registry/       models.yaml-backed model registry + DB sync
   reporting/      Markdown report generation, task-model heatmaps
+  stats.py        Intervals and tests on success counts
   configs/        mutation.yaml, orchestrator defaults, model configs
 ```
 
@@ -140,31 +142,32 @@ rollout, cluster, mutation, and gate decision is computed, not canned:
 
 ```
 Toy 2D reaching task with two hand-written policies (not a robot simulator).
+Brackets hold the 95% interval of a success rate.
 
-1. Evaluate   success on the base task:  reactive 100%  memorized  52%
+1. Evaluate   success on the base task:  reactive 100% [91%, 100%]   memorized  52% [37%, 67%]
 2. Diagnose   failures by type:  grasp 19
 3. Mutate     12 new scenes from the clustered failures
 4. Validate   every scene goes through the promotion gates:
 
-   promoted  PosePerturbation  reactive 100%  memorized  20%
-   promoted  PosePerturbation  reactive 100%  memorized  10%
-   promoted  PosePerturbation  reactive 100%  memorized  40%
-   promoted  PosePerturbation  reactive 100%  memorized   5%
-   promoted  PosePerturbation  reactive 100%  memorized  35%
-   promoted  PosePerturbation  reactive 100%  memorized   5%
-   rejected  PosePerturbation  reactive 100%  memorized  45%
-   promoted  PosePerturbation  reactive 100%  memorized   0%
-   rejected  PosePerturbation  reactive  40%  memorized   0%
-   promoted  DistractorAdd     reactive 100%  memorized  20%
-   promoted  DistractorAdd     reactive 100%  memorized  20%
-   promoted  DistractorAdd     reactive 100%  memorized  30%
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  15% [5%, 36%]
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  25% [11%, 47%]
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  10% [3%, 30%]
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  10% [3%, 30%]
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  15% [5%, 36%]
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  10% [3%, 30%]
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  30% [15%, 52%]
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized   0% [0%, 16%]
+   rejected  PosePerturbation  reactive  20% [8%, 42%]     memorized   0% [0%, 16%]
+   promoted  DistractorAdd     reactive 100% [84%, 100%]   memorized  25% [11%, 47%]
+   promoted  DistractorAdd     reactive 100% [84%, 100%]   memorized  20% [8%, 42%]
+   promoted  DistractorAdd     reactive 100% [84%, 100%]   memorized  25% [11%, 47%]
 
-   10 of 12 promoted
+   11 of 12 promoted
 ```
 
 Both policies look at the same base task, where `memorized` still passes about half the time. The loop finds its failures,
-builds new scenes from them, and keeps the ones that expose it. It drops scenes that fail too rarely to be a reliable
-signal and scenes that not even `reactive` can solve.
+builds new scenes from them, and keeps the ones that expose it. It drops scenes that not even `reactive` can solve, and
+would drop scenes that fail too rarely to be a reliable signal.
 
 Results land in `sepa_demo/run-1/`. The other commands work on that directory too:
 
@@ -179,10 +182,57 @@ sepa-eval --memory-dir sepa_demo/run-1 export-hard-cases --output hard_cases --f
 [`src/sepa_eval/demo/toy_reach.py`](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/src/sepa_eval/demo/toy_reach.py) is the shortest complete example. You need two things:
 
 1. an environment with the four `BenchmarkAdapter` methods: `reset`, `step`, `get_task_id`, `get_scene_config`
-2. an `eval_fn(candidate, model_id, n_trials) -> success_rate` that builds the candidate's scene and rolls out your policy
+2. an `eval_fn(candidate, model_id, n_trials) -> success_rate` that builds the candidate's scene and rolls out your policy.
+   Each call has to make new runs; if yours walks through a list of start states, take a `first_trial` argument to go on
+   where the last call stopped
 
 For LIBERO, `sepa-eval run --real-eval libero --policy <spec>` wires up the included `eval_fn`. Without an `eval_fn`,
 `sepa-eval run` still mines and mutates, but every candidate is deferred, because no gate can check it.
+
+---
+
+## How a Scene Is Judged
+
+A success rate from 20 runs is a rough estimate: 10 of 20 fits any true rate from about 30% to 70%. So the gates look at
+intervals, not only at the measured numbers.
+
+1. Every model gets 20 runs on the scene. All gates judge these same runs.
+2. **Solvable** and **reproducible** pass if some model succeeds in at least 50% of its runs and some model fails in at
+   least 60%. They reject only if the whole interval misses the threshold.
+3. **Discriminative** passes if two models are at least 20 points apart *and* Fisher's exact test says a gap that large is
+   unlikely between equal models. It rejects if no gap of 20 points is plausible.
+4. If a gate cannot tell, every model is topped up to 50 runs and all gates judge again. After that the scene is
+   `undecided`. `sepa-eval promote --status undecided --gate-trials 100` goes on from the 50 runs it has.
+
+The chance of accepting even one scene on which all models are equally good is at most 5% **for a whole batch**, however
+many scenes are in it. That budget is split evenly over the scenes and over all pairs of models, and each further look at
+a scene may use half of what is left. It covers this one mistake only. The 50%, 60%, and 20-point thresholds are compared
+with the measured rates.
+
+How many runs per model a gap usually takes (80% of the time, at the second look):
+
+| True success rates | 1 scene | batch of 10 | batch of 50 |
+|---|---|---|---|
+| 95% and 30% | 14 | 20 | 24 |
+| 90% and 40% | 23 | 33 | 39 |
+| 80% and 40% | 37 | 53 | 64 |
+| 70% and 40% | 67 | 96 | 117 |
+| 60% and 40% | 148 | 216 | 262 |
+
+Compared with the rule used before, on simulated runs ([script](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/docs_analysis/scripts/promotion_error_rates.py)):
+
+| | Before | Now |
+|---|---|---|
+| Two equal models at 50% pass the gap check | 22% | 2% |
+| Five equal models at 50% pass the gap check | 71% | 1% |
+| Batch of 50 scenes, two equal models at 50%: at least one accepted | 98% | 0.6% |
+| Scenes with true rates of 95% and 30% accepted, in a batch of 50 | 89% | 97% |
+| Scenes with true rates of 70% and 35% accepted, in a batch of 50 | 62% | 35%, and 64% undecided |
+| Runs per model and scene | 50 | 20 to 50 |
+
+LIBERO stores 50 start states per task. Runs beyond that repeat them and are no longer independent, so the intervals come
+out too narrow; `--real-eval libero` warns about it. A mutated scene fixes the pose of every object, so its runs differ
+only in the robot's start pose and in the policy's own randomness. The result then holds for that exact layout.
 
 ---
 
@@ -196,7 +246,7 @@ For LIBERO, `sepa-eval run --real-eval libero --policy <spec>` wires up the incl
 | `promote` | Run the promotion pipeline on pending candidates |
 | `report` | Generate a Markdown report with heatmaps |
 | `export-hard-cases` | Export failed episodes as a training dataset |
-| `diff` | Compare task-level success rates between two models |
+| `diff` | Compare task-level success rates between two models, marking the differences that could be chance |
 | `sync-models` | Sync `configs/models.yaml` into the database |
 | `prune` | Remove old trace files while preserving DB rows |
 | `review list` | List candidates awaiting human review |
@@ -260,7 +310,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-28, on Linux with Python 3.11 and 3.13: **179 passed, 1 skipped** in about 20 seconds. The skipped one is a
+On 2026-12-28, on Linux with Python 3.11 and 3.13: **206 passed, 1 skipped** in about 20 seconds. The skipped one is a
 placeholder for a live-simulator run.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
@@ -286,7 +336,6 @@ Known gaps before a real result:
 
 - recording, moving, and settling objects has been tested on a stand-in, not yet in LIBERO itself
 - objects are moved without regard to the instruction: "the bowl next to the plate" may end up elsewhere
-- `--real-eval libero` stops an episode after 60 steps unless you pass `--max-steps`; LIBERO tasks usually need 200 or more
 - `sepa-eval run` does not label failure types by itself; call `FailureClassifier` when you record a trace, as the demo does
 - the classifier's `out_of_reach` rule counts the gripper command, so LIBERO's ±1 gripper actions always trigger it
 - `report` and `diff` need success rates written with `EvalMemory.record_model_task_result`; only the demo does that today
