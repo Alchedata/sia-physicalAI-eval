@@ -3,7 +3,7 @@ libero_eval_fn.py — real-simulator eval_fn factory for the SEPA-Eval promotion
 
 Gate contract (see ``sepa_eval.promotion.gates``)::
 
-    sr = eval_fn(candidate, model_id, n_trials)   # -> float in [0, 1]
+    sr = eval_fn(candidate, model_id, n_trials, first_trial=0)   # -> float in [0, 1]
 
 The orchestrator's EVALUATE step additionally calls the same callable as
 ``eval_fn(model_id=..., n_trials=...)`` (no candidate), so the returned
@@ -37,7 +37,16 @@ from sepa_eval.replay.libero_replay import _libero_available
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_STEPS = 60
+#: Steps an episode may take per suite: the longest training demo of the suite (193, 254, 270, 505, 373 steps) plus
+#: some slack.  From OpenVLA's evaluation script, experiments/robot/libero/run_libero_eval.py; AI2's
+#: vla-evaluation-harness uses the same numbers (MAX_STEP_MAPPING in benchmarks/libero/benchmark.py, v0.7.0).
+LIBERO_MAX_STEPS = {
+    "libero_spatial": 220,
+    "libero_object": 280,
+    "libero_goal": 300,
+    "libero_10": 520,
+    "libero_90": 400,
+}
 DEFAULT_SETTLE_STEPS = 5
 _NOOP_ACTION = [0.0] * 6 + [-1.0]
 
@@ -111,7 +120,7 @@ def _default_env_factory(camera_size: int, env_seed: int) -> Callable[[str, str 
 def make_libero_eval_fn(
     policy_fn: Callable[[dict, str, str], Any],
     *,
-    max_steps: int = DEFAULT_MAX_STEPS,
+    max_steps: int | None = None,
     settle_steps: int = DEFAULT_SETTLE_STEPS,
     camera_size: int = 256,
     env_seed: int = 0,
@@ -128,6 +137,8 @@ def make_libero_eval_fn(
         ``(obs: dict, instruction: str, model_id: str) -> action``.  See
         :mod:`sepa_eval.evalfn.policies` for random / in-process-model /
         WebSocket implementations.
+    max_steps:
+        Step limit per episode.  Defaults to the suite's entry in :data:`LIBERO_MAX_STEPS`.
     env_factory:
         ``(benchmark, instruction) -> {"env", "instruction", "init_states"}``.
         Defaults to a real-LIBERO factory (requires LIBERO installed).  Env
@@ -153,6 +164,7 @@ def make_libero_eval_fn(
         model_id: str,
         init_state: Sequence[float] | None,
         scene_config: dict,
+        step_limit: int,
     ) -> bool:
         obs = env.reset()
         if init_state is not None and hasattr(env, "set_init_state"):
@@ -175,7 +187,7 @@ def make_libero_eval_fn(
         if not isinstance(obs, dict):
             obs = {"obs": obs}
 
-        for _t in range(max_steps):
+        for _t in range(step_limit):
             action = policy_fn(obs, instruction, model_id)
             obs, done, info = _step(env, action)
             if not isinstance(obs, dict):
@@ -184,8 +196,13 @@ def make_libero_eval_fn(
                 return bool(info.get("success", True))
         return False
 
-    def eval_fn(candidate: Any = None, model_id: str = "default", n_trials: int = 1, **_kw: Any) -> float:
+    def eval_fn(
+        candidate: Any = None, model_id: str = "default", n_trials: int = 1, first_trial: int = 0, **_kw: Any
+    ) -> float:
         benchmark = getattr(candidate, "benchmark", None) or default_benchmark
+        step_limit = max_steps or LIBERO_MAX_STEPS.get(benchmark)
+        if step_limit is None:
+            raise ValueError(f"No step limit is known for benchmark {benchmark!r}; pass max_steps (--max-steps).")
         instruction_hint = getattr(candidate, "instruction", None) or default_instruction
         scene_config = dict(getattr(candidate, "scene_config", None) or {})
 
@@ -195,12 +212,19 @@ def make_libero_eval_fn(
         init_states = bundle.get("init_states")
 
         n_trials = max(1, int(n_trials))
+        if init_states is not None and 0 < len(init_states) < first_trial + n_trials:
+            logger.warning(
+                "%d runs were asked for but the task has %d start states. Repeated ones are not independent, "
+                "so the error bars come out too narrow.",
+                first_trial + n_trials,
+                len(init_states),
+            )
         successes = 0
-        for trial in range(n_trials):
+        for trial in range(first_trial, first_trial + n_trials):
             init_state = None
             if init_states is not None and len(init_states) > 0:
                 init_state = init_states[trial % len(init_states)]
-            successes += bool(_run_episode(env, instruction, model_id, init_state, scene_config))
+            successes += bool(_run_episode(env, instruction, model_id, init_state, scene_config, step_limit))
         sr = successes / n_trials
         logger.info(
             "eval_fn: task=%r model=%s trials=%d SR=%.3f (mutated=%s)",
@@ -224,6 +248,8 @@ def make_libero_eval_fn(
         env_cache.clear()
 
     eval_fn.close = close  # type: ignore[attr-defined]
+    #: Runs made under other settings must not be added up (see sepa_eval.promotion.trials).
+    eval_fn.settings = {"backend": "libero", "max_steps": max_steps, "settle_steps": settle_steps}  # type: ignore
     return eval_fn
 
 
