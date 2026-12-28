@@ -366,9 +366,15 @@ If you use SEPA-Eval in your research, please cite:
 
 ---
 
+## Acknowledgments
+
+SEPA-Eval is built on [AlphaBrain](https://github.com/AlphaBrainGroup/AlphaBrain) by the AlphaBrain Group. The `AlphaBrain/` directory contains the AlphaBrain framework, which provides the model, training, deployment, and benchmark code that SEPA-Eval extends; the SEPA-Eval package itself lives in `AlphaBrain/sepa_eval/`. AlphaBrain is in turn mainly forked from [starVLA](https://github.com/starVLA/starVLA). See the [AlphaBrain README](AlphaBrain/README.md#acknowledgments) for the full list of upstream projects.
+
+---
+
 ## License
 
-SEPA-Eval is released under the [MIT License](AlphaBrain/LICENSE).
+SEPA-Eval is released under the [MIT License](AlphaBrain/LICENSE). AlphaBrain is Copyright (c) AlphaBrain Group and its MIT license notice is retained in that file. Some bundled third-party files carry their own license headers.
 
 ---
 
