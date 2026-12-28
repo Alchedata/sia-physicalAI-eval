@@ -8,8 +8,8 @@ description = "Self-evolving evaluation for robot policies: mine failures, mutat
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-license-files = ["AlphaBrain/LICENSE"]
-authors = [{ name = "Alchedata" }]
+license-files = ["LICENSE", "AlphaBrain/LICENSE"]
+authors = [{ name = "Alchedata AI, Inc." }]
 keywords = ["robotics", "evaluation", "benchmark", "vision-language-action", "VLA", "LIBERO"]
 classifiers = [
     "Development Status :: 3 - Alpha",

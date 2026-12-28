@@ -6,7 +6,7 @@
 
 ### Self-Evolving Physical AI Evaluation
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](AlphaBrain/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Built on AlphaBrain](https://img.shields.io/badge/Built%20on-AlphaBrain-teal.svg)](AlphaBrain/README.md)
 [![Paper](https://img.shields.io/badge/Paper-White%20Paper-orange.svg)](paper/main.pdf)
@@ -325,13 +325,13 @@ If you use SEPA-Eval in your research, please cite:
 
 ## Acknowledgments
 
-SEPA-Eval is built on [AlphaBrain](https://github.com/AlphaBrainGroup/AlphaBrain) by the AlphaBrain Group. The `AlphaBrain/` directory contains the AlphaBrain framework, which provides the model, training, deployment, and benchmark code that SEPA-Eval extends; the SEPA-Eval package itself lives in `AlphaBrain/sepa_eval/`. AlphaBrain is in turn mainly forked from [starVLA](https://github.com/starVLA/starVLA). See the [AlphaBrain README](AlphaBrain/README.md#acknowledgments) for the full list of upstream projects.
+SEPA-Eval was built on [AlphaBrain](https://github.com/AlphaBrainGroup/AlphaBrain) by the AlphaBrain Group. The `AlphaBrain/` directory contains the AlphaBrain framework, which provides the model, training, deployment, and benchmark code that SEPA-Eval extends; the SEPA-Eval package itself lives in `src/sepa_eval/` and runs without it. AlphaBrain is in turn mainly forked from [starVLA](https://github.com/starVLA/starVLA). See the [AlphaBrain README](AlphaBrain/README.md#acknowledgments) for the full list of upstream projects.
 
 ---
 
 ## License
 
-SEPA-Eval is released under the [MIT License](AlphaBrain/LICENSE). AlphaBrain is Copyright (c) AlphaBrain Group and its MIT license notice is retained in that file. Some bundled third-party files carry their own license headers.
+SEPA-Eval is released under the [MIT License](LICENSE), Copyright (c) 2026 Alchedata AI, Inc. The code in `AlphaBrain/` is Copyright (c) AlphaBrain Group, under the MIT license in [AlphaBrain/LICENSE](AlphaBrain/LICENSE). The installed package carries both notices. Some bundled third-party files carry their own license headers.
 
 ---
 
