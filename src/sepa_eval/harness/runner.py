@@ -110,6 +110,8 @@ class HarnessEvalFn:
     """
 
     def __init__(self, servers: dict[str, str], suite: str = "libero_spatial", memory=None, **run_options: Any) -> None:
+        #: Runs made by another backend must not be added up with these (see sepa_eval.promotion.trials).
+        self.settings = {"backend": "vla-evaluation-harness"}
         self._servers = servers
         self._suite = suite
         self._memory = memory

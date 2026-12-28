@@ -290,6 +290,27 @@ def test_whole_loop_then_scenes_out_and_results_back_in(tmp_path, vla_eval_on_pa
 
 
 @pytest.mark.skipif(os.name == "nt", reason="uses a shell script")
+def test_undecided_scene_goes_on_with_the_next_start_state(tmp_path, vla_eval_on_path, capsys):
+    store = tmp_path / "mem"
+    store.mkdir()
+    memory = EvalMemory(str(store / "eval.db"), str(store / "traces"))
+    memory.record_candidate_task(make_scene())
+    memory.close()
+    options = ["--real-eval", "harness", "--harness-no-docker"]
+    options += ["--models", ",".join(f"{m}={url}" for m, url in SERVERS.items())]
+
+    assert main(["--memory-dir", str(store), "promote", *options, "--gate-trials", "3"]) == 0
+    assert "undecided: 1" in capsys.readouterr().out
+    seen = set((store / "harness").iterdir())
+    again = ["--status", "undecided", "--gate-trials", "20"]
+    assert main(["--memory-dir", str(store), "promote", *options, *again]) == 0
+    assert "promoted: 1" in capsys.readouterr().out
+    for run in set((store / "harness").iterdir()) - seen:
+        (entry,) = yaml.safe_load((run / "config.yaml").read_text())["benchmarks"]
+        assert (entry["params"]["first_episode"], entry["episodes_per_task"]) == (3, 17)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses a shell script")
 def test_run_mines_and_mutates_what_the_harness_recorded(tmp_path, vla_eval_on_path, capsys):
     store = str(tmp_path / "mem")
     options = ["--models", "strong=ws://strong,lost=ws://lost", "--harness-no-docker", "--gate-trials", "20"]

@@ -156,10 +156,12 @@ def make_eval_fn(memory: EvalMemory, rng: random.Random, run_id: str) -> Callabl
     which is what the DIAGNOSE step mines.  With one it evaluates the mutated scene.
     """
     classifier = FailureClassifier()
+    totals: dict[tuple[str, str], list[int]] = {}  # (task, model) -> successes, runs, steps over all calls
 
     def eval_fn(candidate: Any = None, model_id: str = "reactive", n_trials: int = 1, **_: Any) -> float:
         base_scene = candidate.scene_config if candidate is not None else {"cup_pos": list(NOMINAL_CUP)}
-        lengths, successes = [], 0
+        task_id = candidate.task_id if candidate is not None else TASK_ID
+        steps = successes = 0
         for _trial in range(n_trials):
             scene = {
                 **base_scene,
@@ -167,7 +169,7 @@ def make_eval_fn(memory: EvalMemory, rng: random.Random, run_id: str) -> Callabl
             }
             rollout = _rollout(ToyReachEnv(scene), model_id)
             successes += rollout.success
-            lengths.append(rollout.episode_length)
+            steps += rollout.episode_length
             if candidate is None:
                 trace = EpisodeTrace(
                     identity=TraceIdentity(
@@ -185,16 +187,18 @@ def make_eval_fn(memory: EvalMemory, rng: random.Random, run_id: str) -> Callabl
                 if not rollout.success:
                     classifier.classify_and_update(trace)
                 memory.record_trace(trace)
-        success_rate = successes / n_trials
+        total = totals.setdefault((task_id, model_id), [0, 0, 0])
+        for i, value in enumerate((successes, n_trials, steps)):
+            total[i] += value
         memory.record_model_task_result(
             model_id=model_id,
-            task_id=candidate.task_id if candidate is not None else TASK_ID,
+            task_id=task_id,
             benchmark=BENCHMARK,
-            success_rate=success_rate,
-            n_trials=n_trials,
-            avg_episode_length=sum(lengths) / n_trials,
+            success_rate=total[0] / total[1],
+            n_trials=total[1],
+            avg_episode_length=total[2] / total[1],
         )
-        return success_rate
+        return successes / n_trials
 
     return eval_fn
 
@@ -224,8 +228,9 @@ def _rollout(env: ToyReachEnv, model_id: str) -> RolloutData:
 class DemoResult:
     cycle: EvolutionCycleResult
     base_success: dict[str, float]
+    base_runs: dict[str, int]
     failure_types: dict[str, int]
-    #: One row per candidate: mutation operator, final status, and per-model success rate.
+    #: One row per candidate: mutation operator, final status, and per-model success rate and number of runs.
     candidates: list[dict]
     report_path: Path
 
@@ -267,14 +272,17 @@ def run_demo(output_dir: str | Path, seed: int = 0, n_trials: int = 40) -> DemoR
         )
 
         rates: dict[str, dict[str, float]] = {}
-        for row in memory.query("SELECT task_id, model_id, success_rate FROM model_task_results"):
+        runs: dict[str, dict[str, int]] = {}
+        for row in memory.query("SELECT task_id, model_id, success_rate, n_trials FROM model_task_results"):
             rates.setdefault(row["task_id"], {})[row["model_id"]] = row["success_rate"]
+            runs.setdefault(row["task_id"], {})[row["model_id"]] = row["n_trials"]
         candidates = [
             {
                 "task_id": row["task_id"],
                 "mutation": row["mutation_lineage"],
                 "status": row["promotion_status"],
                 "success_rate": rates.get(row["task_id"], {}),
+                "runs": runs.get(row["task_id"], {}),
             }
             for row in memory.query("SELECT * FROM tasks ORDER BY created_at")
         ]
@@ -282,6 +290,7 @@ def run_demo(output_dir: str | Path, seed: int = 0, n_trials: int = 40) -> DemoR
         return DemoResult(
             cycle=cycle,
             base_success=rates.get(TASK_ID, {}),
+            base_runs=runs.get(TASK_ID, {}),
             failure_types=dict(failure_types),
             candidates=candidates,
             report_path=out / f"report_{cycle.cycle_id}.md",

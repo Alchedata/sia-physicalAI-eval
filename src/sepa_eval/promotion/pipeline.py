@@ -10,6 +10,9 @@ Gate execution order:
 
 Each gate runs in a ThreadPoolExecutor with a configurable timeout.
 The pipeline stops early on DISCARD, ARCHIVE, or timeout (deferred).
+
+A gate that answers UNDECIDED sends the scene back for more runs, as far as the
+TrialPlan allows, and all gates then judge all runs again from the start.
 """
 
 from __future__ import annotations
@@ -17,9 +20,10 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
-from typing import Any
+from typing import Any, Callable
 
 from sepa_eval.promotion.gates import GateOutcome, GateResult
+from sepa_eval.promotion.trials import SceneTrials, TrialPlan
 from sepa_eval.replay import InvalidSceneError
 
 logger = logging.getLogger(__name__)
@@ -40,6 +44,8 @@ class PromotionPipeline:
     gate_timeout_minutes:
         Per-gate wall-clock timeout in minutes.  Fractional values are accepted
         (e.g. 0.001 for unit tests).
+    plan:
+        How many runs a scene gets and how sure a decision has to be.
     """
 
     def __init__(
@@ -48,6 +54,7 @@ class PromotionPipeline:
         max_parallel_eval_workers: int = 4,
         gate_timeout_minutes: float = 120,
         run_inline: bool = False,
+        plan: TrialPlan | None = None,
     ) -> None:
         self.gates = gates
         self.max_parallel_eval_workers = max_parallel_eval_workers
@@ -56,6 +63,7 @@ class PromotionPipeline:
         #: enforcement).  Required for real-simulator eval_fns whose rendering
         #: backend is main-thread-bound (e.g. glfw offscreen contexts on macOS).
         self.run_inline = run_inline
+        self.plan = plan or TrialPlan()
 
     # ------------------------------------------------------------------
     # Public API
@@ -64,6 +72,10 @@ class PromotionPipeline:
     def run(
         self,
         candidate: Any,
+        eval_fn: Callable[..., float] | None = None,
+        model_ids: list[str] | None = None,
+        n_scenes: int = 1,
+        previous: dict | None = None,
         **gate_kwargs: Any,
     ) -> tuple[str, dict]:
         """
@@ -73,11 +85,17 @@ class PromotionPipeline:
         ----------
         candidate:
             A CandidateTask (or any object with ``task_id``, ``instruction``, etc.)
+        eval_fn, model_ids:
+            What to run; see :class:`~sepa_eval.promotion.trials.SceneTrials`.
+        n_scenes:
+            Number of scenes decided in this batch.  The more there are, the
+            stronger the evidence each one needs.
+        previous:
+            ``evidence["runs"]`` of an earlier decision on this scene, to go
+            on from there.
         **gate_kwargs:
-            Passed through to every gate's ``evaluate`` call.  Common keys:
-              - eval_fn        (Callable)
-              - model_ids      (list[str])
-              - promoted_embeddings (list[bytes])
+            Passed through to every gate's ``evaluate`` call, next to
+            ``trials``.  Common key: promoted_embeddings (list[bytes]).
 
         Returns
         -------
@@ -88,17 +106,30 @@ class PromotionPipeline:
           "rejected"  — a DISCARD or FAIL outcome was returned by any gate, or the
                         scene's objects do not stay in place
           "archived"  — a ARCHIVE outcome was returned by any gate
+          "undecided" — all planned runs are used up and more are needed to tell
           "deferred"  — a gate timed out or returned DEFER
         evidence_dict:
-          {gate_name: gate_evidence_dict}  — full audit trail
+          {gate_name: gate_evidence_dict}  — full audit trail, plus "runs", the
+          success counts all gates judged
         """
-        evidence: dict[str, Any] = {}
+        trials = None
+        if eval_fn is not None:
+            trials = SceneTrials(candidate, eval_fn, model_ids, self.plan, n_scenes, previous)
+            gate_kwargs["trials"] = trials
         timeout_seconds = self.gate_timeout_minutes * 60
 
-        if self.run_inline:
-            return self._run_gates(candidate, gate_kwargs, evidence, executor=None, timeout_seconds=None)
-        with ThreadPoolExecutor(max_workers=self.max_parallel_eval_workers) as executor:
-            return self._run_gates(candidate, gate_kwargs, evidence, executor, timeout_seconds)
+        while True:
+            evidence: dict[str, Any] = {}
+            if self.run_inline:
+                status, evidence = self._run_gates(candidate, gate_kwargs, evidence, executor=None, timeout_seconds=None)
+            else:
+                with ThreadPoolExecutor(max_workers=self.max_parallel_eval_workers) as executor:
+                    status, evidence = self._run_gates(candidate, gate_kwargs, evidence, executor, timeout_seconds)
+            if status == "undecided" and trials is not None and trials.extend():
+                continue
+            if trials is not None:
+                evidence["runs"] = trials.state()
+            return status, evidence
 
     def _run_gates(
         self,
@@ -137,6 +168,15 @@ class PromotionPipeline:
                 return "deferred", evidence
 
             evidence[gate_name] = result.evidence
+
+            if result.outcome == GateOutcome.UNDECIDED:
+                logger.info(
+                    "Gate %s cannot decide task %s yet: %s",
+                    gate_name,
+                    getattr(candidate, "task_id", "?"),
+                    result.message,
+                )
+                return "undecided", evidence
 
             if result.outcome == GateOutcome.DISCARD:
                 logger.info(

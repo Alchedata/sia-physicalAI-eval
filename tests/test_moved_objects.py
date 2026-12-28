@@ -20,7 +20,7 @@ from sepa_eval.memory.eval_memory import EvalMemory
 from sepa_eval.memory.schema import CandidateTask, TraceIdentity
 from sepa_eval.mining import FailureClusterer, SeedExtractor
 from sepa_eval.mutation import DistractorAdd, MaterialSwap, MutationError, PosePerturbation
-from sepa_eval.promotion import PromotionPipeline, SolvabilityGate
+from sepa_eval.promotion import PromotionPipeline, SolvabilityGate, TrialPlan
 from sepa_eval.replay import ReplayError, capture_scene_config
 from tests.fake_libero import OBJECTS, FakeLiberoEnv, TimeLimit
 
@@ -225,7 +225,7 @@ def candidate_with(scene_config, mutation="PosePerturbation"):
 
 def judge(env, candidate):
     """Run the solvability gate the way `promote --real-eval libero` does."""
-    pipeline = PromotionPipeline(gates=[SolvabilityGate(n_trials=1)], run_inline=True)
+    pipeline = PromotionPipeline(gates=[SolvabilityGate()], run_inline=True, plan=TrialPlan(looks=(1,)))
     return pipeline.run(candidate, eval_fn=eval_fn_for(env, []), model_ids=["m"])
 
 

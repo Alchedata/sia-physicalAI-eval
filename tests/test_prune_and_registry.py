@@ -178,6 +178,24 @@ def test_cli_diff_no_data(tmp_path: Path):
     assert rc == 0
 
 
+def test_cli_diff_flags_only_drops_that_are_more_than_chance(tmp_path: Path, capsys):
+    from sepa_eval.__main__ import main
+
+    memory = EvalMemory(db_path=str(tmp_path / "eval.db"), memory_dir=str(tmp_path / "traces"))
+    for model, small, large in (("old", 0.9, 0.9), ("new", 0.7, 0.5)):
+        memory.record_model_task_result(model, "few_runs", "libero_spatial", small, 10)
+        memory.record_model_task_result(model, "many_runs", "libero_spatial", large, 50)
+    memory.close()
+
+    assert main(["--memory-dir", str(tmp_path), "diff", "old", "new", "--fail-on-regression"]) == 1
+    lines = {line.split()[0]: line for line in capsys.readouterr().out.splitlines() if line.strip()}
+    assert "could be chance" in lines["few_runs"] and "▼" not in lines["few_runs"]
+    assert "▼-0.40 [-0.55, -0.22]" in lines["many_runs"]
+    assert lines["⚠"].split()[1] == "1"
+
+    assert main(["--memory-dir", str(tmp_path), "diff", "new", "old", "--fail-on-regression"]) == 0
+
+
 # ---------------------------------------------------------------------------
 # Test: CLI prune command
 # ---------------------------------------------------------------------------

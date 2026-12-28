@@ -40,6 +40,7 @@ class EvolutionCycleResult:
     steps_completed: list[str] = field(default_factory=list)
     candidates_generated: int = 0
     candidates_promoted: int = 0
+    candidates_undecided: int = 0  # need more runs: `sepa-eval promote --status undecided`
     tasks_saturated: int = 0
     error: str | None = None
     #: one line per mutation operator that produced nothing for a seed, with the reason
@@ -213,7 +214,7 @@ class EvolutionLoopOrchestrator:
             # Step 4: VALIDATE + PROMOTE
             # ----------------------------------------------------------
             self._log_step(cycle_id, "validate_promote", "started")
-            promoted_count = 0
+            promoted_count = undecided_count = 0
 
             # --- Critics: score failure traces before gate evaluation -----
             self._last_critic_latency_ms = self._run_critics(cycle_id, trace_rows)
@@ -225,6 +226,7 @@ class EvolutionLoopOrchestrator:
                 if model_ids is not None:
                     gate_kwargs["model_ids"] = model_ids
                 gate_kwargs.update(self._config.get("gate_kwargs", {}))
+                gate_kwargs["n_scenes"] = len(all_candidates)
                 if hasattr(eval_fn, "announce"):
                     eval_fn.announce(all_candidates)
 
@@ -244,13 +246,16 @@ class EvolutionLoopOrchestrator:
                         logger.warning("Could not persist promotion status for %s: %s", task_id, exc)
                     if status == "promoted":
                         promoted_count += 1
+                    undecided_count += status == "undecided"
 
             result.candidates_promoted = promoted_count
+            result.candidates_undecided = undecided_count
             self._log_step(
                 cycle_id,
                 "validate_promote",
                 "completed",
                 candidates_promoted=promoted_count,
+                candidates_undecided=undecided_count,
             )
             result.steps_completed.append("validate_promote")
 
