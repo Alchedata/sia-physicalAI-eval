@@ -1,18 +1,18 @@
 <div align="center">
 
-<img src="assets/alchedata_logo.jpeg" alt="Alchedata" width="220"/>
+<img src="https://raw.githubusercontent.com/Alchedata/sia-physicalAI-eval/main/assets/alchedata_logo.jpeg" alt="Alchedata" width="220"/>
 
 # SEPA-Eval
 
 ### Self-Evolving Physical AI Evaluation
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
-[![Built on AlphaBrain](https://img.shields.io/badge/Built%20on-AlphaBrain-teal.svg)](AlphaBrain/README.md)
-[![Paper](https://img.shields.io/badge/Paper-White%20Paper-orange.svg)](paper/main.pdf)
+[![Built on AlphaBrain](https://img.shields.io/badge/Built%20on-AlphaBrain-teal.svg)](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/AlphaBrain/README.md)
+[![Paper](https://img.shields.io/badge/Paper-White%20Paper-orange.svg)](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/paper/main.pdf)
 
 <p align="center">
-  <img src="assets/data_flywheel.png" width="72%" alt="SEPA-Eval Closed-Loop Data Flywheel"/>
+  <img src="https://raw.githubusercontent.com/Alchedata/sia-physicalAI-eval/main/assets/data_flywheel.png" width="72%" alt="SEPA-Eval Closed-Loop Data Flywheel"/>
 </p>
 
 **SEPA-Eval** turns a static robot benchmark into a living one. It records rollout failures, clusters them, mutates those scenes into new variants, and promotes only the variants that pass its gates: some model can solve them, and they separate good models from bad ones.
@@ -57,7 +57,7 @@ SEPA-Eval goes after all three by making the benchmark itself an output of the e
 ## Architecture
 
 <p align="center">
-  <img src="assets/sepa_eval_architecture.png" width="55%" alt="SEPA-Eval System Architecture"/>
+  <img src="https://raw.githubusercontent.com/Alchedata/sia-physicalAI-eval/main/assets/sepa_eval_architecture.png" width="55%" alt="SEPA-Eval System Architecture"/>
 </p>
 
 The closed-loop pipeline runs six stages on every evolution cycle:
@@ -121,8 +121,8 @@ From a clone, that is for example `pip install -e ".[llm,parquet]"`.
 
 ### Simulators and AlphaBrain
 
-LIBERO, RoboCasa, and [AlphaBrain](AlphaBrain/README.md) are not installed by any extra. LIBERO and RoboCasa pin conflicting
-versions and want their own environments; [SETUP.md](SETUP.md) covers them. AlphaBrain is only needed for
+LIBERO, RoboCasa, and [AlphaBrain](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/AlphaBrain/README.md) are not installed by any extra. LIBERO and RoboCasa pin conflicting
+versions and want their own environments; [SETUP.md](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/SETUP.md) covers them. AlphaBrain is only needed for
 `--policy model:<path>`, which runs its QwenOFT model in process, and for its policy server's `/judge` endpoint. Install it
 from this repo with `pip install -e ./AlphaBrain`, plus the model dependencies its README lists.
 
@@ -176,7 +176,7 @@ sepa-eval --memory-dir sepa_demo/run-1 export-hard-cases --output hard_cases --f
 
 ### Use your own environment
 
-[`src/sepa_eval/demo/toy_reach.py`](src/sepa_eval/demo/toy_reach.py) is the shortest complete example. You need two things:
+[`src/sepa_eval/demo/toy_reach.py`](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/src/sepa_eval/demo/toy_reach.py) is the shortest complete example. You need two things:
 
 1. an environment with the four `BenchmarkAdapter` methods: `reset`, `step`, `get_task_id`, `get_scene_config`
 2. an `eval_fn(candidate, model_id, n_trials) -> success_rate` that builds the candidate's scene and rolls out your policy
@@ -241,7 +241,7 @@ RoboCasa: replace `libero_trace_hook` with `robocasa_trace_hook` and `run_roboca
 
 ## Report and Dashboard Preview
 
-[`demo/`](demo/README.md) renders the Markdown report and an HTML dashboard from **made-up** traces, to show what the
+[`demo/`](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/demo/README.md) renders the Markdown report and an HTML dashboard from **made-up** traces, to show what the
 reports look like. The model names and success rates in it are invented.
 
 ```bash
@@ -274,7 +274,7 @@ No test runs a simulator or a real model.
 
 Alpha. The loop works end to end on the toy task above. **It has not yet produced a useful result on a real simulator.**
 
-What has been run on LIBERO so far ([log](docs_analysis/REAL_E2E_SETUP.md)): five recorded episodes with an untrained
+What has been run on LIBERO so far ([log](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/docs_analysis/REAL_E2E_SETUP.md)): five recorded episodes with an untrained
 action head, none successful, and 15 candidates judged with a random policy, all rejected as unsolvable. That shows the
 plumbing works. It says nothing about any model.
 
@@ -287,7 +287,7 @@ Known gaps before a real result:
 - `--real-eval libero` skips distractor and material mutations: it replays object poses only, and logs a warning for distractors
 - RoboCasa hooks are tested against stubs only
 
-See [TODOS.md](TODOS.md) for the detailed checklist.
+See [TODOS.md](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/TODOS.md) for the detailed checklist.
 
 ---
 
@@ -325,19 +325,19 @@ If you use SEPA-Eval in your research, please cite:
 
 ## Acknowledgments
 
-SEPA-Eval was built on [AlphaBrain](https://github.com/AlphaBrainGroup/AlphaBrain) by the AlphaBrain Group. The `AlphaBrain/` directory contains the AlphaBrain framework, which provides the model, training, deployment, and benchmark code that SEPA-Eval extends; the SEPA-Eval package itself lives in `src/sepa_eval/` and runs without it. AlphaBrain is in turn mainly forked from [starVLA](https://github.com/starVLA/starVLA). See the [AlphaBrain README](AlphaBrain/README.md#acknowledgments) for the full list of upstream projects.
+SEPA-Eval was built on [AlphaBrain](https://github.com/AlphaBrainGroup/AlphaBrain) by the AlphaBrain Group. The `AlphaBrain/` directory contains the AlphaBrain framework, which provides the model, training, deployment, and benchmark code that SEPA-Eval extends; the SEPA-Eval package itself lives in `src/sepa_eval/` and runs without it. AlphaBrain is in turn mainly forked from [starVLA](https://github.com/starVLA/starVLA). See the [AlphaBrain README](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/AlphaBrain/README.md#acknowledgments) for the full list of upstream projects.
 
 ---
 
 ## License
 
-SEPA-Eval is released under the [MIT License](LICENSE), Copyright (c) 2026 Alchedata AI, Inc. The code in `AlphaBrain/` is Copyright (c) AlphaBrain Group, under the MIT license in [AlphaBrain/LICENSE](AlphaBrain/LICENSE). The installed package carries both notices. Some bundled third-party files carry their own license headers.
+SEPA-Eval is released under the [MIT License](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/LICENSE), Copyright (c) 2026 Alchedata AI, Inc. The code in `AlphaBrain/` is Copyright (c) AlphaBrain Group, under the MIT license in [AlphaBrain/LICENSE](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/AlphaBrain/LICENSE). The installed package carries both notices. Some bundled third-party files carry their own license headers.
 
 ---
 
 <div align="center">
 
-<img src="assets/alchedata_logo.jpeg" alt="Alchedata" width="160"/>
+<img src="https://raw.githubusercontent.com/Alchedata/sia-physicalAI-eval/main/assets/alchedata_logo.jpeg" alt="Alchedata" width="160"/>
 
 **[Alchedata](https://alchedata.com)** — DATA INFRA 2.0 for Physical AI
 

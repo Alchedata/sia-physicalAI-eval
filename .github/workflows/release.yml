@@ -1,0 +1,102 @@
+# Publishes sepa-eval to PyPI. Runs only when someone starts it by hand:
+# Actions > Release to PyPI > Run workflow. Pushes, merges, and tags never start it.
+#
+# One-time setup, before the first run:
+#   1. GitHub: create the environment "pypi" with required reviewers, limited to the main branch.
+#   2. PyPI: add a trusted publisher for this repository, workflow release.yml, environment pypi.
+# No token is stored anywhere; PyPI trusts this workflow through OpenID Connect.
+name: Release to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish; must equal __version__ in src/sepa_eval/__init__.py
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read # read the environment's protection rules
+      contents: read
+    steps:
+      # GitHub creates a missing environment without any protection, so refuse to go on without reviewers.
+      - name: Check branch and approval setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Releases run from main only, not $GITHUB_REF."
+            exit 1
+          fi
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/pypi" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]] | length') || reviewers=0
+          if ! [ "$reviewers" -gt 0 ] 2>/dev/null; then
+            echo "::error::The 'pypi' environment needs required reviewers. Add them in Settings > Environments first."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.32"
+          enable-cache: false
+
+      - name: Check the version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          actual=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/sepa_eval/__init__.py)
+          if [ "$REQUESTED" != "$actual" ]; then
+            echo "::error::Asked for '$REQUESTED' but the code says '$actual'."
+            exit 1
+          fi
+
+      - name: Test
+        run: uv run --no-project --python 3.11 --with '.[dev]' pytest -q
+
+      - name: Build
+        run: uv build
+
+      - name: Try the built wheel
+        run: uv run --isolated --no-project --python 3.11 --with dist/*.whl sepa-eval demo
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: # waits here for a reviewer
+      name: pypi
+      url: https://pypi.org/project/sepa-eval/
+    permissions:
+      id-token: write # trusted publishing; nothing else is granted
+    steps:
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.32"
+          enable-cache: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist/
+
+      - run: uv publish --trusted-publishing always
