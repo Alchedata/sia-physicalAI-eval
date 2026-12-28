@@ -13,9 +13,13 @@ task in that case.
 For each trial the eval_fn:
   1. resets the LIBERO env and restores a deterministic per-trial init state,
   2. replays the candidate's mutated ``scene_config`` via
-     ``sepa_eval.replay.replay_scene_config`` (skipped when empty),
+     ``sepa_eval.replay.replay_scene_config`` (skipped when empty) and checks that
+     every object is still in place after the settle steps,
   3. rolls out ``policy_fn(obs, instruction, model_id)`` for up to
      ``max_steps`` steps and records success (env ``done`` = task success).
+
+A candidate whose change cannot be loaded raises ``ReplayError``: scoring some other
+scene under its name would say nothing about it.
 
 LIBERO is **not** required at import time.  Tests inject an ``env_factory``;
 real usage builds envs lazily and raises a clear RuntimeError when the LIBERO
@@ -28,7 +32,7 @@ import logging
 import os
 from typing import Any, Callable, Sequence
 
-from sepa_eval.replay import ReplayError, replay_scene_config
+from sepa_eval.replay import ReplayError, check_scene_settled, replay_scene_config
 from sepa_eval.replay.libero_replay import _libero_available
 
 logger = logging.getLogger(__name__)
@@ -67,7 +71,7 @@ def _resolve_libero_task(benchmark: str, instruction: str | None) -> tuple[Any, 
             task = suite.get_task(i)
             if task.language.strip().lower() == needle:
                 return suite, task
-        logger.warning("No %s task matches instruction %r; falling back to task 0.", benchmark, instruction)
+        raise ReplayError(f"No {benchmark} task has the instruction {instruction!r}, so its scene cannot be built.")
     return suite, suite.get_task(0)
 
 
@@ -154,18 +158,20 @@ def make_libero_eval_fn(
         if init_state is not None and hasattr(env, "set_init_state"):
             obs = env.set_init_state(init_state)
         if scene_config:
-            try:
-                replay_obs, replay_info = replay_scene_config(
-                    env, scene_config, base_init_state=None if init_state is None else list(init_state)
-                )
-                if replay_obs is not None:
-                    obs = replay_obs
-                if replay_info.get("degradations"):
-                    logger.warning("Scene replay degraded: %s", replay_info["degradations"])
-            except ReplayError as exc:
-                logger.warning("Scene-config replay failed (%s); evaluating base scene.", exc)
+            replay_obs, replay_info = replay_scene_config(
+                env, scene_config, base_init_state=None if init_state is None else list(init_state)
+            )
+            problems = list(replay_info["degradations"])
+            if replay_info["skipped"]:
+                problems.append(f"no such object, or not a pose: {', '.join(replay_info['skipped'])}")
+            if problems:
+                raise ReplayError(f"Cannot load the candidate's scene: {'; '.join(problems)}")
+            if replay_obs is not None:
+                obs = replay_obs
         for _ in range(settle_steps):
             obs = _step(env, list(_NOOP_ACTION))[0] or obs
+        if scene_config:
+            check_scene_settled(env, scene_config)
         if not isinstance(obs, dict):
             obs = {"obs": obs}
 

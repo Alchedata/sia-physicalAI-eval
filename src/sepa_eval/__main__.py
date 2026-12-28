@@ -271,6 +271,8 @@ def cmd_run(args) -> int:
     print(f"\nCycle ID      : {result.cycle_id}")
     print(f"Steps         : {', '.join(result.steps_completed)}")
     print(f"Candidates    : {result.candidates_generated} generated, {result.candidates_promoted} promoted")
+    for error in result.mutation_errors:
+        print(f"No candidates : {error}")
     print(f"Saturated tasks: {result.tasks_saturated}")
     if eval_fn is not None and hasattr(eval_fn, "close"):
         eval_fn.close()

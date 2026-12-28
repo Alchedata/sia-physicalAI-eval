@@ -3,9 +3,12 @@ Extracts a minimal-reproduction FailureSeed from a FailureCluster.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 from sepa_eval.mining.failure_cluster import FailureCluster
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -91,7 +94,8 @@ class SeedExtractor:
             scene = getattr(trace, "scene", None)
             cfg = getattr(scene, "scene_config", None)
             return dict(cfg) if cfg else {}
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not read the scene of trace %s from %s: %s", rep_row.get("trace_id"), trace_path, exc)
             return {}
 
 

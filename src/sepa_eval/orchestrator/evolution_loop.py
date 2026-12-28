@@ -42,6 +42,8 @@ class EvolutionCycleResult:
     candidates_promoted: int = 0
     tasks_saturated: int = 0
     error: str | None = None
+    #: one line per mutation operator that produced nothing for a seed, with the reason
+    mutation_errors: list[str] = field(default_factory=list)
 
 
 class EvolutionLoopOrchestrator:
@@ -192,6 +194,7 @@ class EvolutionLoopOrchestrator:
                             seed.trace_id,
                             exc,
                         )
+                        result.mutation_errors.append(f"{operator.name} on trace {seed.trace_id}: {exc}")
 
                 if len(all_candidates) >= max_candidates:
                     break
@@ -202,6 +205,7 @@ class EvolutionLoopOrchestrator:
                 "generate",
                 "completed",
                 candidates_generated=len(all_candidates),
+                mutation_errors=result.mutation_errors,
             )
             result.steps_completed.append("generate")
 
