@@ -10,6 +10,7 @@ from sepa_eval.replay.libero_replay import (
     make_env_with_distractors,
     replay_scene_config,
     resolve_object_addresses,
+    unsupported_changes,
 )
 
 __all__ = [
@@ -22,4 +23,5 @@ __all__ = [
     "make_env_with_distractors",
     "replay_scene_config",
     "resolve_object_addresses",
+    "unsupported_changes",
 ]

@@ -58,8 +58,8 @@ def test_core_imports_no_simulator_or_model_code():
     code = (
         "import importlib, pkgutil, sys, sepa_eval\n"
         "for m in pkgutil.walk_packages(sepa_eval.__path__, 'sepa_eval.'):\n"
-        "    if not m.name.endswith('__main__'): importlib.import_module(m.name)\n"
-        "heavy = {'AlphaBrain', 'deployment', 'torch', 'libero', 'robocasa', 'openai', 'pyarrow'} & set(sys.modules)\n"
+        "    if not m.name.endswith(('__main__', 'harness.benchmark')): importlib.import_module(m.name)\n"
+        "heavy = {'vla_eval', 'AlphaBrain', 'deployment', 'torch', 'libero', 'robocasa', 'openai', 'pyarrow'} & set(sys.modules)\n"
         "sys.exit(f'imported: {heavy}' if heavy else 0)\n"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)

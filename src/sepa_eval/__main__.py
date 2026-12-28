@@ -13,6 +13,8 @@ Commands:
     export-hard-cases  Export failed episodes for continual learning.
     diff            Compare per-task SR between two model checkpoints.
     sync-models     Sync models.yaml into EvalMemory DB.
+    export-scenes   Write scenes as a benchmark for AI2's vla-evaluation-harness.
+    import-harness  Store the results of a vla-evaluation-harness run.
     prune           Delete trace files older than N days.
     review list     List candidates pending human review.
     review approve  Approve a candidate task by task_id.
@@ -76,7 +78,7 @@ def _load_config(config_path: str | None) -> dict:
         return {}
 
 
-def _build_real_eval(args) -> tuple:
+def _build_real_eval(args, memory) -> tuple:
     """
     Build (eval_fn, model_ids) from --real-eval / --policy / --models CLI options.
 
@@ -85,8 +87,12 @@ def _build_real_eval(args) -> tuple:
     real_eval = getattr(args, "real_eval", None)
     if not real_eval:
         return None, None
+    if real_eval == "harness":
+        from sepa_eval.harness.cli import build_eval_fn
+
+        return build_eval_fn(args, memory, work_dir=os.path.join(_resolve_memory_dir(args), "harness"))
     if real_eval != "libero":
-        raise SystemExit(f"Unsupported --real-eval backend '{real_eval}' (only 'libero').")
+        raise SystemExit(f"Unsupported --real-eval backend '{real_eval}' (only 'libero' and 'harness').")
 
     try:
         from sepa_eval.evalfn import make_libero_eval_fn, resolve_policy_fn
@@ -237,7 +243,7 @@ def cmd_run(args) -> int:
     except ImportError:
         logger.warning("PromotionPipeline not available; promote step will be skipped.")
 
-    eval_fn, model_ids = _build_real_eval(args)
+    eval_fn, model_ids = _build_real_eval(args, memory)
     if eval_fn is not None:
         # RedundancyGate needs promoted_embeddings; supply an empty default so
         # the real-eval path can reach all gates (tasks table stores no embeddings).
@@ -353,7 +359,7 @@ def cmd_promote(args) -> int:
     memory = _make_memory(memory_dir)
 
     # Optional real-simulator eval_fn (--real-eval / --policy).
-    eval_fn, model_ids = _build_real_eval(args)
+    eval_fn, model_ids = _build_real_eval(args, memory)
 
     # run_inline: main-thread gate execution — glfw offscreen rendering on macOS
     # crashes (SIGTRAP) when the env is created/stepped from a worker thread.
@@ -418,6 +424,8 @@ def cmd_promote(args) -> int:
         memory.close()
         return 0
 
+    if hasattr(eval_fn, "announce"):
+        eval_fn.announce(candidates)
     print(f"Running promotion pipeline on {len(candidates)} candidate(s)...")
     counts: dict[str, int] = {}
     for candidate in candidates:
@@ -863,13 +871,16 @@ def cmd_prune(args) -> int:
 
 def _add_real_eval_args(p: argparse.ArgumentParser) -> None:
     """Options shared by `run` and `promote` for real-simulator gate evaluation."""
+    from sepa_eval.harness.cli import add_run_options
+
     p.add_argument(
         "--real-eval",
         dest="real_eval",
-        choices=["libero"],
+        choices=["libero", "harness"],
         default=None,
-        help="Evaluate promotion gates in a real simulator (currently: libero).",
+        help="Run policies in LIBERO: 'libero' in this process, 'harness' through AI2's vla-evaluation-harness.",
     )
+    add_run_options(p)
     p.add_argument(
         "--policy",
         default="random",
@@ -880,7 +891,8 @@ def _add_real_eval_args(p: argparse.ArgumentParser) -> None:
         "--models",
         default=None,
         metavar="IDS",
-        help="Comma-separated model ids to report gate SR under (default: policy-derived id).",
+        help="Comma-separated model ids to report gate SR under (default: policy-derived id). "
+        "With --real-eval harness: <id>=<model server url>,...",
     )
     p.add_argument(
         "--gate-trials",
@@ -1023,6 +1035,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Delete trace files older than N days (default: 90).",
     )
     p_prune.set_defaults(func=cmd_prune)
+
+    # -- export-scenes, import-harness ----------------------------------------
+    from sepa_eval.harness.cli import add_commands
+
+    add_commands(sub, open_memory=lambda args: _make_memory(_resolve_memory_dir(args)))
 
     # -- status ---------------------------------------------------------------
     p_status = sub.add_parser("status", help="Show EvalMemory stats.")

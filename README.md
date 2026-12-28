@@ -82,6 +82,7 @@ src/sepa_eval/
   critics/        Semantic critic (VLM), safety critic, robustness critic
   promotion/      Validation pipeline, promotion gates, run budget, human review queue
   evalfn/         LIBERO eval_fn and policy adapters (random, WebSocket, AlphaBrain)
+  harness/        Runs LIBERO through AI2's vla-evaluation-harness, and exports scenes to it
   replay/         LIBERO init-state replay for mutated scene configs
   orchestrator/   Self-evolution loop
   exporter/       Hard-case dataset export (jsonl + LeRobot parquet)
@@ -117,6 +118,7 @@ The core needs only `msgpack`, `PyYAML`, `scikit-learn`, and `jinja2`. Everythin
 | `parquet` | `pyarrow` | Parquet output from `export-hard-cases` (JSONL without it) |
 | `ws` | `websocket-client` | `--policy ws:<uri>` |
 | `all` | all of the above | |
+| `harness` | `vla-eval` 0.11.0 (Python 3.11+) | `--real-eval harness`, see [below](#run-policies-with-vla-evaluation-harness) |
 | `dev` | `all`, `pytest`, `ruff`, `black`, `websockets` | Running the tests |
 
 From a clone, that is for example `pip install -e ".[llm,parquet]"`.
@@ -186,7 +188,8 @@ sepa-eval --memory-dir sepa_demo/run-1 export-hard-cases --output hard_cases --f
    Each call has to make new runs; if yours walks through a list of start states, take a `first_trial` argument to go on
    where the last call stopped
 
-For LIBERO, `sepa-eval run --real-eval libero --policy <spec>` wires up the included `eval_fn`. Without an `eval_fn`,
+For LIBERO, `sepa-eval run --real-eval libero --policy <spec>` wires up the included `eval_fn`, and
+`--real-eval harness` runs any policy that vla-evaluation-harness can serve. Without an `eval_fn`,
 `sepa-eval run` still mines and mutates, but every candidate is deferred, because no gate can check it.
 
 ---
@@ -247,6 +250,8 @@ only in the robot's start pose and in the policy's own randomness. The result th
 | `report` | Generate a Markdown report with heatmaps |
 | `export-hard-cases` | Export failed episodes as a training dataset |
 | `diff` | Compare task-level success rates between two models, marking the differences that could be chance |
+| `export-scenes` | Write promoted scenes as a benchmark for vla-evaluation-harness |
+| `import-harness` | Store the results of a vla-evaluation-harness run |
 | `sync-models` | Sync `configs/models.yaml` into the database |
 | `prune` | Remove old trace files while preserving DB rows |
 | `review list` | List candidates awaiting human review |
@@ -254,6 +259,52 @@ only in the robot's start pose and in the policy's own randomness. The result th
 | `status` | Show memory statistics and evolution metrics |
 
 Default storage root: `SEPA_MEMORY_DIR` env var, or `./eval_memory/`.
+
+---
+
+## Run Policies with vla-evaluation-harness
+
+[vla-evaluation-harness](https://github.com/allenai/vla-evaluation-harness), published by Ai2, serves many robot policies and
+runs the simulator in Docker. SEPA-Eval can use it for every rollout, so neither LIBERO nor the model has to
+be installed next to SEPA-Eval.
+
+> Tested with the real harness, version 0.11.0: its command line, model server, recording, and export, with stand-ins for
+> LIBERO and the policies. It has **not** been run in the harness's container, in LIBERO itself, or with a real model yet.
+
+You need `pip install -e ".[harness]"`, Docker with the harness's LIBERO image, and one running model server per policy.
+The server configs are in the harness's repository:
+
+```bash
+docker pull ghcr.io/allenai/vla-evaluation-harness/libero:latest
+vla-eval serve -c configs/model_servers/lerobot/pi05_libero.yaml --address 0.0.0.0:8000      # its own terminal
+vla-eval serve -c configs/model_servers/lerobot/smolvla_libero.yaml --address 0.0.0.0:8001   # its own terminal
+```
+
+Then run the loop. It evaluates the original suite, moves objects in scenes where a policy failed, and sends the new scenes
+through the gates:
+
+```bash
+sepa-eval run --real-eval harness --suite libero_spatial --harness-shards 8 \
+  --models pi05=ws://localhost:8000,smolvla=ws://localhost:8001
+```
+
+Promoted scenes can be run on any other policy, as a benchmark in the harness itself:
+
+```bash
+sepa-eval export-scenes --output scenes.yaml
+vla-eval run --config scenes.yaml --server-url ws://localhost:8002 --output-dir results
+sepa-eval import-harness results/*_aggregate.json --model other-policy
+```
+
+`import-harness` also reads runs of the harness's own LIBERO benchmark. Those do not say where the objects stood, so their
+failures cannot be turned into moved scenes.
+
+- Start states, settling, cameras, step limits, and the success check are the harness's own. `--max-steps` has no effect here.
+- LIBERO has 50 start states per task, so 50 runs per scene and policy is the most you can ask for.
+- Crashed episodes are not counted as failures: the scene is deferred, with the reason. The harness's own `mean_success` does
+  count them.
+- `scenes.yaml` mounts the SEPA-Eval package from where it is installed. On another machine, export it again there.
+- Settings for the harness, such as `docker.gpus` or `render: cpu`, go into a YAML file passed with `--harness-config`.
 
 ---
 
@@ -310,13 +361,15 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-28, on Linux with Python 3.11 and 3.13: **206 passed, 1 skipped** in about 20 seconds. The skipped one is a
-placeholder for a live-simulator run.
+On 2026-12-28, on Linux with Python 3.11 and 3.13: **226 passed, 2 skipped** in about 25 seconds. Skipped are a
+placeholder for a live-simulator run and, without the harness, its tests.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
 critics, and promotion pipeline. `tests/alphabrain/` checks the contract with AlphaBrain's policy server using fake models.
 `tests/test_moved_objects.py` follows a moved object from recording to replay on a stand-in for LIBERO without real physics.
-No test runs a simulator or a real model.
+`tests/test_harness.py` runs the connection to vla-evaluation-harness against a stand-in.
+`tests/test_harness_real.py` does the same against the real one and is skipped unless it is installed
+(`pip install -e ".[dev,harness]"`, 11 tests, about a minute). No test runs a simulator or a real model.
 
 > **Known environment pitfall:** on some Anaconda installs an outdated `threadpoolctl`
 > makes scikit-learn's DBSCAN crash with `AttributeError: 'NoneType' object has no
@@ -340,6 +393,8 @@ Known gaps before a real result:
 - the classifier's `out_of_reach` rule counts the gripper command, so LIBERO's ±1 gripper actions always trigger it
 - `report` and `diff` need success rates written with `EvalMemory.record_model_task_result`; only the demo does that today
 - `--real-eval libero` can load moved objects only: distractor, material, paraphrase, and horizon candidates are deferred with the reason
+- `--real-eval harness` has the same limit, and has not been run in LIBERO or in the harness's container yet
+- with `--real-eval harness` all failures look alike ("timeout"), so one cycle builds its new scenes from one failed episode
 - RoboCasa hooks are tested against stubs only and record no object poses, so those traces cannot seed pose mutations
 
 See [TODOS.md](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/TODOS.md) for the detailed checklist.
@@ -381,6 +436,8 @@ If you use SEPA-Eval in your research, please cite:
 ## Acknowledgments
 
 SEPA-Eval was built on [AlphaBrain](https://github.com/AlphaBrainGroup/AlphaBrain) by the AlphaBrain Group. The `AlphaBrain/` directory contains the AlphaBrain framework, which provides the model, training, deployment, and benchmark code that SEPA-Eval extends; the SEPA-Eval package itself lives in `src/sepa_eval/` and runs without it. AlphaBrain is in turn mainly forked from [starVLA](https://github.com/starVLA/starVLA). See the [AlphaBrain README](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/AlphaBrain/README.md#acknowledgments) for the full list of upstream projects.
+
+`sepa_eval.harness` builds on [vla-evaluation-harness](https://github.com/allenai/vla-evaluation-harness) (Choi et al., 2026; Apache 2.0), published by Ai2. It is used through its command line and its benchmark class; none of its code is copied here. If you publish results from it, please cite [their paper](https://arxiv.org/abs/2603.13966) too.
 
 ---
 

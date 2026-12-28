@@ -287,6 +287,25 @@ def check_scene_settled(env: Any, scene_config: dict, tolerance: float = SETTLE_
         )
 
 
+def unsupported_changes(scene_config: dict) -> list[str]:
+    """Describe the changes in *scene_config* that nothing here can load into LIBERO yet; empty if there are none."""
+    problems: list[str] = []
+    distractors = scene_config.get("distractors") or []
+    if distractors:
+        # A compiled MuJoCo model cannot grow bodies; distractors need a BDDL
+        # rebuild (see generate_distractor_bddl / make_env_with_distractors).
+        problems.append(
+            f"DistractorAdd: {len(distractors)} distractor(s) cannot be injected via set_init_state; "
+            "rebuild the env from a mutated BDDL (make_env_with_distractors) to realise them. "
+            "Replaying pose changes only."
+        )
+    if any(key in scene_config for key in _MATERIAL_KEYS):
+        problems.append("MaterialSwap: material, texture, and friction changes are not applied to the simulator.")
+    if "horizon_extension_factor" in scene_config:
+        problems.append("HorizonExtension: the task itself is not extended; LIBERO still checks the original goal.")
+    return problems
+
+
 def replay_scene_config(
     env: Any,
     scene_config: dict,
@@ -326,23 +345,10 @@ def replay_scene_config(
 
     new_state, info = apply_scene_config_to_init_state(base_init_state, scene_config, object_addr)
 
-    degradations: list[str] = []
     distractors = scene_config.get("distractors") or []
-    if distractors:
-        # A compiled MuJoCo model cannot grow bodies; distractors need a BDDL
-        # rebuild (see generate_distractor_bddl / make_env_with_distractors).
-        msg = (
-            f"DistractorAdd: {len(distractors)} distractor(s) cannot be injected via set_init_state; "
-            "rebuild the env from a mutated BDDL (make_env_with_distractors) to realise them. "
-            "Replaying pose changes only."
-        )
+    degradations = unsupported_changes(scene_config)
+    for msg in degradations:
         logger.warning(msg)
-        degradations.append(msg)
-
-    if any(key in scene_config for key in _MATERIAL_KEYS):
-        msg = "MaterialSwap: material, texture, and friction changes are not applied to the simulator."
-        logger.warning(msg)
-        degradations.append(msg)
 
     info["distractors_applied"] = False if distractors else None
     info["degradations"] = degradations
