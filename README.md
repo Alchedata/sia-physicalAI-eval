@@ -50,7 +50,7 @@ SEPA-Eval goes after all three by making the benchmark itself an output of the e
 - **Hard-case export** — failed episodes exported as `jsonl` or LeRobot-style parquet datasets, for use as training data
 - **Self-evolution loop** — a single orchestrator command runs the full Evaluate → Diagnose → Generate → Validate → Promote → Report cycle
 - **`/judge` VLM endpoint** — the policy server exposes an opt-in HTTP judge endpoint (`--judge_port` / `SEPA_JUDGE_PORT`) so the semantic critic can reuse the loaded VLA/VLM; graceful GPT-4o-mini fallback
-- **Mutation replay** — pose-mutated scene configs are re-applied to LIBERO via MuJoCo init-state injection; distractor mutations via BDDL generation with explicit degradation reporting
+- **Mutation replay** — pose-mutated scene configs are re-applied to LIBERO via MuJoCo init-state injection, then checked: a scene whose objects fall or get pushed away is rejected, and a change that cannot be loaded is reported instead of scored
 
 ---
 
@@ -235,6 +235,9 @@ trace = run_libero_episode_with_trace(
 )
 ```
 
+The trace keeps the pose of every movable object at the start of the episode; that is what pose mutations move. Traces
+recorded without them have to be recorded again: mutating one now fails with a message instead of returning a copy.
+
 RoboCasa: replace `libero_trace_hook` with `robocasa_trace_hook` and `run_robocasa_episode_with_trace`.
 
 ---
@@ -257,11 +260,12 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-28, on Linux with Python 3.11 and 3.13: **162 passed, 1 skipped** in about 20 seconds. The skipped one is a
+On 2026-12-28, on Linux with Python 3.11 and 3.13: **179 passed, 1 skipped** in about 20 seconds. The skipped one is a
 placeholder for a live-simulator run.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
 critics, and promotion pipeline. `tests/alphabrain/` checks the contract with AlphaBrain's policy server using fake models.
+`tests/test_moved_objects.py` follows a moved object from recording to replay on a stand-in for LIBERO without real physics.
 No test runs a simulator or a real model.
 
 > **Known environment pitfall:** on some Anaconda installs an outdated `threadpoolctl`
@@ -275,17 +279,19 @@ No test runs a simulator or a real model.
 Alpha. The loop works end to end on the toy task above. **It has not yet produced a useful result on a real simulator.**
 
 What has been run on LIBERO so far ([log](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/docs_analysis/REAL_E2E_SETUP.md)): five recorded episodes with an untrained
-action head, none successful, and 15 candidates judged with a random policy, all rejected as unsolvable. That shows the
-plumbing works. It says nothing about any model.
+action head, none successful, and 15 candidates judged with a random policy, all rejected as unsolvable. Because of a bug
+fixed since, all 15 ran the original scene. The run says nothing about any model or any mutated scene.
 
 Known gaps before a real result:
 
-- `run_libero_episode_with_trace` does not record object poses, so pose mutations of those traces leave the scene unchanged
+- recording, moving, and settling objects has been tested on a stand-in, not yet in LIBERO itself
+- objects are moved without regard to the instruction: "the bowl next to the plate" may end up elsewhere
+- `--real-eval libero` stops an episode after 60 steps unless you pass `--max-steps`; LIBERO tasks usually need 200 or more
 - `sepa-eval run` does not label failure types by itself; call `FailureClassifier` when you record a trace, as the demo does
 - the classifier's `out_of_reach` rule counts the gripper command, so LIBERO's ±1 gripper actions always trigger it
 - `report` and `diff` need success rates written with `EvalMemory.record_model_task_result`; only the demo does that today
-- `--real-eval libero` skips distractor and material mutations: it replays object poses only, and logs a warning for distractors
-- RoboCasa hooks are tested against stubs only
+- `--real-eval libero` can load moved objects only: distractor, material, paraphrase, and horizon candidates are deferred with the reason
+- RoboCasa hooks are tested against stubs only and record no object poses, so those traces cannot seed pose mutations
 
 See [TODOS.md](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/TODOS.md) for the detailed checklist.
 

@@ -52,7 +52,7 @@ def _make_trace(i: int) -> EpisodeTrace:
             model_version="v1.0",
         ),
         scene=SceneConfig(
-            scene_config={"objects": [{"name": "cube", "position": [0.1, 0.2, 0.3]}]},
+            scene_config={"cube_pos": [0.1, 0.2, 0.3], "cube_quat": [1.0, 0.0, 0.0, 0.0]},
             init_state=b"",
         ),
         rollout=RolloutData(
@@ -155,4 +155,4 @@ class TestRealComponentCycle:
         assert clusters
         seed = SeedExtractor(memory=memory).extract(clusters[0], rows)
         assert seed.scene_config, "scene_config must be recovered from msgpack trace"
-        assert seed.scene_config.get("objects")
+        assert seed.scene_config["cube_pos"] == [0.1, 0.2, 0.3]

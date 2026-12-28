@@ -16,6 +16,7 @@ from sepa_eval.memory.schema import (
     SceneConfig,
     TraceIdentity,
 )
+from sepa_eval.replay import ReplayError, capture_scene_config, replay_scene_config
 
 if TYPE_CHECKING:
     from sepa_eval.memory import EvalMemory
@@ -66,6 +67,7 @@ class LiberoHook:
         self._base_init_state = base_init_state
         self._replay_on_reset = replay_on_reset
         self._last_replay_info: dict | None = None
+        self._object_poses: dict = {}
 
     # ------------------------------------------------------------------
     # BenchmarkAdapter protocol
@@ -79,6 +81,9 @@ class LiberoHook:
         ``sepa_eval.replay.replay_scene_config`` (set_init_state).  Replay
         failures degrade gracefully to a plain reset ("reseed" mode) and are
         recorded in ``self.last_replay_info``.
+
+        The object poses the episode really starts from are read back afterwards
+        and become part of :meth:`get_scene_config`.
         """
         obs = self._env.reset()
         # Some LIBERO env implementations return None from reset() and
@@ -87,8 +92,6 @@ class LiberoHook:
             obs = self._env.get_obs()
 
         if self._replay_on_reset and self._scene_config:
-            from sepa_eval.replay import ReplayError, replay_scene_config
-
             try:
                 replay_obs, info = replay_scene_config(
                     self._env,
@@ -105,6 +108,14 @@ class LiberoHook:
                     exc,
                 )
                 self._last_replay_info = {"error": str(exc), "mode": "reseed_fallback"}
+
+        try:
+            self._object_poses = capture_scene_config(self._env)
+        except ReplayError as exc:
+            self._object_poses = {}
+            logging.getLogger(__name__).warning(
+                "Object poses of task %s were not recorded, so its objects cannot be moved later: %s", self._task_id, exc
+            )
 
         return obs if isinstance(obs, dict) else {"obs": obs}
 
@@ -144,7 +155,8 @@ class LiberoHook:
         return self._task_id
 
     def get_scene_config(self) -> dict:
-        return dict(self._scene_config)
+        """The configured scene, with the object poses read from the simulator at the last reset."""
+        return {**self._scene_config, **self._object_poses}
 
 
 # ---------------------------------------------------------------------------
@@ -188,18 +200,16 @@ def run_libero_episode_with_trace(
         task_id=identity.task_id,
     )
 
-    # Build a minimal SceneConfig.  Callers wanting a full state snapshot
-    # should pass a pre-built SceneConfig via identity; here we collect
-    # what we can from the adapter.
+    # Reset first: the object poses to record only exist once the scene is loaded.
+    obs = adapter.reset()
     scene_cfg_dict = adapter.get_scene_config()
     scene = SceneConfig(
         scene_config=scene_cfg_dict,
-        init_state=b"",  # simulator snapshot not available at this layer
+        init_state=b"",  # object poses are in scene_config; the full simulator state is not kept
         replay_mode="reseed",
     )
 
     with TraceHook(memory=memory, identity=identity, scene=scene, store_obs=store_obs) as hook:
-        obs = adapter.reset()
         done = False
         info: dict = {}
 

@@ -20,6 +20,7 @@ from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
 
 from sepa_eval.promotion.gates import GateOutcome, GateResult
+from sepa_eval.replay import InvalidSceneError
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,8 @@ class PromotionPipeline:
 
         final_status one of:
           "promoted"  — all gates passed
-          "rejected"  — a DISCARD or FAIL outcome was returned by any gate
+          "rejected"  — a DISCARD or FAIL outcome was returned by any gate, or the
+                        scene's objects do not stay in place
           "archived"  — a ARCHIVE outcome was returned by any gate
           "deferred"  — a gate timed out or returned DEFER
         evidence_dict:
@@ -125,6 +127,10 @@ class PromotionPipeline:
                 )
                 evidence[gate_name] = {"timeout": True}
                 return "deferred", evidence
+            except InvalidSceneError as exc:
+                logger.info("Task %s has an invalid scene: %s", getattr(candidate, "task_id", "?"), exc)
+                evidence[gate_name] = {"invalid_scene": str(exc)}
+                return "rejected", evidence
             except Exception as exc:
                 logger.error("Gate %s raised an unexpected exception: %s", gate_name, exc)
                 evidence[gate_name] = {"error": str(exc)}

@@ -9,11 +9,13 @@ LIBERO evaluation restores episodes with ``env.set_init_state(state)`` where
 ``regenerate_obs_from_state``).  Every movable LIBERO object owns a free joint
 whose qpos slice is 7 numbers: ``(x, y, z, qw, qx, qy, qz)``.
 
-SEPA-Eval mutation operators (``PosePerturbation``) emit *absolute* perturbed
+:func:`capture_scene_config` reads those poses out of a live env when an episode is
+recorded.  SEPA-Eval mutation operators (``PosePerturbation``) then emit *absolute* perturbed
 values under keys named ``<object>_pos`` / ``<object>_pose`` (len-3 position),
 ``<object>_quat`` (len-4 quaternion) and ``<object>_rot`` (len-3 euler, radians).
 This module writes those values into the flattened init-state vector so the
-mutated scene can be replayed deterministically.
+mutated scene can be replayed deterministically.  :func:`check_scene_settled`
+confirms, after a few simulator steps, that the objects are still there.
 
 DistractorAdd caveat
 --------------------
@@ -37,7 +39,7 @@ import importlib.util
 import logging
 import math
 import re
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +52,20 @@ _POSE_SUFFIXES = ("_pos", "_pose")
 _QUAT_SUFFIX = "_quat"
 _ROT_SUFFIX = "_rot"
 
+#: scene_config key holding object sizes and the robot base, for mutation operators that move objects.
+PLACEMENT_LIMITS_KEY = "placement_limits"
+#: how far (metres) an object may drift from its configured position while the scene settles.
+SETTLE_TOLERANCE = 0.01
+#: MaterialSwap output; nothing here can apply it to a compiled model yet.
+_MATERIAL_KEYS = ("material", "texture", "friction_coeff")
+
 
 class ReplayError(RuntimeError):
     """Raised when a scene config cannot be replayed into a LIBERO env."""
+
+
+class InvalidSceneError(ReplayError):
+    """Raised when a scene loads but physics does not leave its objects where the config puts them."""
 
 
 def _libero_available() -> bool:
@@ -78,7 +91,7 @@ def euler_to_quat(euler: Sequence[float]) -> list[float]:
     ]
 
 
-def _strip_pose_key(key: str) -> tuple[str, str] | None:
+def split_pose_key(key: str) -> tuple[str, str] | None:
     """Return (object_name, kind) for a recognised pose key, else None."""
     for suffix in _POSE_SUFFIXES:
         if key.endswith(suffix):
@@ -126,14 +139,16 @@ def apply_scene_config_to_init_state(
     skipped: list[str] = []
 
     for key, value in scene_config.items():
-        parsed = _strip_pose_key(key)
+        parsed = split_pose_key(key)
         if parsed is None:
             continue
         obj_name, kind = parsed
         if obj_name not in object_addr:
             skipped.append(key)
             continue
-        if not isinstance(value, (list, tuple)) or not all(isinstance(v, (int, float)) for v in value):
+        try:
+            value = [float(v) for v in value]
+        except (TypeError, ValueError):
             skipped.append(key)
             continue
 
@@ -145,7 +160,7 @@ def apply_scene_config_to_init_state(
             if len(value) < 3:
                 skipped.append(key)
                 continue
-            state[addr : addr + 3] = [float(v) for v in value[:3]]
+            state[addr : addr + 3] = value[:3]
         elif kind == "quat":
             if len(value) != 4:
                 skipped.append(key)
@@ -207,6 +222,71 @@ def resolve_object_addresses(env: Any, time_dim: int = MUJOCO_TIME_DIM) -> dict[
     return addresses
 
 
+def capture_scene_config(env: Any) -> dict:
+    """Read every movable object's current pose from a live env, in the form the replay functions take.
+
+    Returns ``<obj>_pos`` (x, y, z) and ``<obj>_quat`` (w, x, y, z, MuJoCo order) for each
+    object with a free joint, plus :data:`PLACEMENT_LIMITS_KEY`.  Raises ``ReplayError``
+    when the env exposes no simulator or no movable objects.
+    """
+    addresses = resolve_object_addresses(env)
+    if not addresses:
+        raise ReplayError("Cannot record object poses: the env has no free joints named `<object>_joint0`.")
+    # Episode-limit wrappers often forward `sim` but not `get_sim_state`.
+    state = env.get_sim_state() if hasattr(env, "get_sim_state") else env.sim.get_state().flatten()
+
+    config: dict[str, Any] = {}
+    for name, addr in addresses.items():
+        config[f"{name}_pos"] = [float(v) for v in state[addr : addr + 3]]
+        config[f"{name}_quat"] = [float(v) for v in state[addr + 3 : addr + FREE_JOINT_QPOS_DIM]]
+    config[PLACEMENT_LIMITS_KEY] = _placement_limits(env, addresses)
+    return config
+
+
+def _placement_limits(env: Any, names: Iterable[str]) -> dict:
+    """Return ``{"radius": {object: metres}, "robot_base": [x, y]}``, or ``{}`` if the sim hides its geometry."""
+    try:
+        model, data = env.sim.model, env.sim.data
+        root_of_geom = [int(model.body_rootid[body]) for body in model.geom_bodyid]
+        radius = {}
+        for name in names:
+            root = int(model.jnt_bodyid[model.joint_name2id(f"{name}_joint0")])
+            centre = data.body_xpos[root]
+            # Bounding spheres seen from above: generous for flat or long objects, never too small.
+            radius[name] = max(
+                math.dist(data.geom_xpos[geom][:2], centre[:2]) + float(model.geom_rbound[geom])
+                for geom, geom_root in enumerate(root_of_geom)
+                if geom_root == root
+            )
+        base = data.body_xpos[list(model.body_names).index("robot0_base")]
+        return {"radius": radius, "robot_base": [float(base[0]), float(base[1])]}
+    except (AttributeError, ValueError) as exc:
+        logger.warning("Object sizes are not available (%s); moved objects are only checked at replay time.", exc)
+        return {}
+
+
+def check_scene_settled(env: Any, scene_config: dict, tolerance: float = SETTLE_TOLERANCE) -> None:
+    """Raise ``InvalidSceneError`` if an object is no longer where *scene_config* put it.
+
+    Call this after a few idle steps.  An object placed inside another one gets pushed
+    out, and one placed past an edge falls, so both show up as drift.
+    """
+    current = capture_scene_config(env)
+    drifted = []
+    for key, value in scene_config.items():
+        parsed = split_pose_key(key)
+        if parsed is None or parsed[1] != "pos":
+            continue
+        drift = math.dist(value[:3], current[f"{parsed[0]}_pos"])
+        if drift > tolerance:
+            drifted.append(f"{parsed[0]} by {drift * 100:.1f} cm")
+    if drifted:
+        raise InvalidSceneError(
+            f"Objects did not stay where the scene puts them (moved while settling: {', '.join(drifted)}). "
+            "They overlap something or have nothing under them."
+        )
+
+
 def replay_scene_config(
     env: Any,
     scene_config: dict,
@@ -256,6 +336,11 @@ def replay_scene_config(
             "rebuild the env from a mutated BDDL (make_env_with_distractors) to realise them. "
             "Replaying pose changes only."
         )
+        logger.warning(msg)
+        degradations.append(msg)
+
+    if any(key in scene_config for key in _MATERIAL_KEYS):
+        msg = "MaterialSwap: material, texture, and friction changes are not applied to the simulator."
         logger.warning(msg)
         degradations.append(msg)
 
