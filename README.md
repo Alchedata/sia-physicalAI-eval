@@ -218,8 +218,8 @@ Default storage root: `SEPA_MEMORY_DIR` env var, or `./eval_memory/`.
 runs the simulator in Docker. SEPA-Eval can use it for every rollout, so neither LIBERO nor the model has to
 be installed next to SEPA-Eval.
 
-> Written against version 0.11.0 and tested on a stand-in for it. It has **not** been run with the real harness, its
-> container, LIBERO, or a model yet.
+> Tested with the real harness, version 0.11.0: its command line, model server, recording, and export, with stand-ins for
+> LIBERO and the policies. It has **not** been run in the harness's container, in LIBERO itself, or with a real model yet.
 
 You need `pip install -e ".[harness]"`, Docker with the harness's LIBERO image, and one running model server per policy.
 The server configs are in the harness's repository:
@@ -311,14 +311,15 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-28, on Linux with Python 3.11 and 3.13: **198 passed, 1 skipped** in about 25 seconds. The skipped one is a
-placeholder for a live-simulator run.
+On 2026-12-28, on Linux with Python 3.11 and 3.13: **198 passed, 2 skipped** in about 25 seconds. Skipped are a
+placeholder for a live-simulator run and, without the harness, its tests.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
 critics, and promotion pipeline. `tests/alphabrain/` checks the contract with AlphaBrain's policy server using fake models.
 `tests/test_moved_objects.py` follows a moved object from recording to replay on a stand-in for LIBERO without real physics.
-`tests/test_harness.py` runs the connection to vla-evaluation-harness against a stand-in written after its source.
-No test runs a simulator, a real model, or the real harness.
+`tests/test_harness.py` runs the connection to vla-evaluation-harness against a stand-in.
+`tests/test_harness_real.py` does the same against the real one and is skipped unless it is installed
+(`pip install -e ".[dev,harness]"`, 11 tests, about a minute). No test runs a simulator or a real model.
 
 > **Known environment pitfall:** on some Anaconda installs an outdated `threadpoolctl`
 > makes scikit-learn's DBSCAN crash with `AttributeError: 'NoneType' object has no
@@ -343,7 +344,7 @@ Known gaps before a real result:
 - the classifier's `out_of_reach` rule counts the gripper command, so LIBERO's ±1 gripper actions always trigger it
 - `report` and `diff` need success rates written with `EvalMemory.record_model_task_result`; only the demo does that today
 - `--real-eval libero` can load moved objects only: distractor, material, paraphrase, and horizon candidates are deferred with the reason
-- `--real-eval harness` has the same limit, and has not been run with the real harness yet
+- `--real-eval harness` has the same limit, and has not been run in LIBERO or in the harness's container yet
 - with `--real-eval harness` all failures look alike ("timeout"), so one cycle builds its new scenes from one failed episode
 - RoboCasa hooks are tested against stubs only and record no object poses, so those traces cannot seed pose mutations
 

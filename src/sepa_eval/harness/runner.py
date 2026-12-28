@@ -86,6 +86,8 @@ def _run_all(commands: dict[Path, list[str]]) -> None:
                 process.wait()
     if failed:
         tail = "\n".join(failed[0].read_text(encoding="utf-8", errors="replace").splitlines()[-15:])
+        if "Cannot confirm in non-interactive mode" in tail:  # it asks before it downloads tens of GB
+            tail += "\nDownload the image yourself first, with docker pull."
         raise HarnessError(f"{commands[failed[0]][0]} failed, see {failed[0]}. Its last lines:\n{tail}")
 
 

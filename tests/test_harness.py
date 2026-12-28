@@ -1,4 +1,7 @@
-"""SEPA-Eval on top of vla-evaluation-harness, against tests/fake_vla_eval.py.  The real harness is not run here."""
+"""SEPA-Eval on top of vla-evaluation-harness, against tests/fake_vla_eval.py.
+
+tests/test_harness_real.py runs the real harness.
+"""
 
 import importlib
 import json
