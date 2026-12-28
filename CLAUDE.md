@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Repository Is
 
-This repo implements **SEPA-Eval** — a self-evolving VLA evaluation system built on top of **AlphaBrain**. The system extends AlphaBrain's static benchmark evaluation with a closed-loop pipeline that observes failures, generates harder test variants, validates them, and promotes them into the live benchmark distribution.
+This repo implements **SEPA-Eval** — a self-evolving VLA evaluation system as a standalone package that can also drive **AlphaBrain**. It extends static benchmark evaluation with a closed-loop pipeline that observes failures, generates harder test variants, validates them, and promotes them into the live benchmark distribution.
 
 The full specification lives in [PRD_SEPA_VLA_Eval.md](PRD_SEPA_VLA_Eval.md). Open tasks are tracked in [TODOS.md](TODOS.md).
 
@@ -12,21 +12,25 @@ The full specification lives in [PRD_SEPA_VLA_Eval.md](PRD_SEPA_VLA_Eval.md). Op
 
 | Path | Contents |
 |---|---|
-| `AlphaBrain/` | VLA framework (training, evaluation, deployment, benchmarks) |
+| `src/sepa_eval/` | SEPA-Eval Python package (installed from the repo root as `sepa-eval`) |
+| `tests/` | Its tests; `tests/alphabrain/` needs the `AlphaBrain/` tree |
+| `AlphaBrain/` | VLA framework (training, evaluation, deployment, benchmarks); optional for `sepa_eval` |
 | `paper/` | ACM `acmart` LaTeX source for the SEPA-Eval white paper |
 | `PRD_SEPA_VLA_Eval.md` | Full product requirements doc (v0.2) |
 | `TODOS.md` | Prioritized implementation checklist generated from CEO + Eng review |
-| `AlphaBrain/sepa_eval/` | Implemented SEPA-Eval Python package |
 
 ## SEPA-Eval Package Structure
 
-The `sepa_eval/` package now lives under `AlphaBrain/sepa_eval/`. Its current layout is:
+The core must stay importable without AlphaBrain, torch, or a simulator (`tests/test_demo.py` checks this). Import such dependencies inside functions and list pip-installable ones as extras in `pyproject.toml`.
 
 ```
-AlphaBrain/sepa_eval/
+src/sepa_eval/
+  demo/           # toy 2D task behind `sepa-eval demo`
+  evalfn/         # LIBERO eval_fn and policy adapters
+  replay/         # LIBERO init-state replay of mutated scenes
   hooks/          # BenchmarkAdapter protocol + LiberoHook, RobocasaHook
   memory/         # EvalMemory (SQLite + msgpack file store), schema.py
-  mining/         # failure clustering, FailureStepDetector, LLM summarizer
+  mining/         # failure clustering, FailureStepDetector
   mutation/       # PosePerturbation, MaterialSwap, DistractorAdd, etc.
   critics/        # semantic critic (VLM), safety critic, robustness critic
   promotion/      # validation pipeline + promotion gates
@@ -35,12 +39,11 @@ AlphaBrain/sepa_eval/
   registry/       # models.yaml-backed model registry
   reporting/      # report generation + heatmaps
   configs/        # mutation.yaml, eval defaults
-  tests/          # unit and integration tests
 ```
 
 Current implementation status:
 - Core memory, hooks, mining, mutation, promotion, reporting, exporter, and registry modules are implemented.
-- The CLI entry point lives in `AlphaBrain/sepa_eval/__main__.py`.
+- The CLI entry point lives in `src/sepa_eval/__main__.py`.
 - End-to-end real-simulator benchmark wiring is partially surfaced through hook helpers, but full simulator-backed evolution-loop verification is still pending.
 
 Key invariants:
@@ -63,7 +66,14 @@ Training entry point: `AlphaBrain/AlphaBrain/training/train_alphabrain.py` (laun
 
 ## Common Commands
 
-All commands run from `AlphaBrain/` unless noted.
+**SEPA-Eval (from the repo root):**
+```bash
+pip install -e ".[dev]"
+pytest
+sepa-eval demo
+```
+
+The AlphaBrain commands below run from `AlphaBrain/`.
 
 **Setup:**
 ```bash

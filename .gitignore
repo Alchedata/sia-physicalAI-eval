@@ -243,6 +243,8 @@ logs
 
 # 测试脚本（不推送）
 tests/
+# the sepa_eval test suite is tracked
+!/tests/
 smoke_test_*.py
 fix_init.py
 scripts/llama_ab_test_*.sh
@@ -266,3 +268,4 @@ eval_memory_real/
 lerobot_data/
 pretrained_models/
 /checkpoints/
+sepa_demo/

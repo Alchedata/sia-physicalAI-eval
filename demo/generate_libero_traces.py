@@ -2,29 +2,24 @@
 """
 generate_libero_traces.py — SEPA-Eval demo data generator.
 
-Generates 100 LIBERO episode traces without requiring a live GPU or
-simulator.  Writes directly to EvalMemory (SQLite + msgpack) so every downstream
-SEPA-Eval command (mine, report, review, diff) works out of the box.
+Generates 100 made-up LIBERO-style episode traces without a GPU or simulator.
+Model names, success rates, and failures are invented for illustration; they are
+not measurements.  Writes directly to EvalMemory (SQLite + msgpack) so the
+report, review, and diff commands have something to show.
 
 Usage
 -----
 From the repo root:
 
-    cd AlphaBrain
     pip install -e .
-    python ../demo/generate_synthetic_traces.py
+    python demo/generate_libero_traces.py
 
     # Specify a custom output directory:
-    python ../demo/generate_synthetic_traces.py --output-dir /tmp/my_demo
+    python demo/generate_libero_traces.py --output-dir /tmp/my_demo
 
 Then generate the report:
 
-    python -m sepa_eval report --memory-dir ./demo_eval_memory
-
-Or run the full pipeline:
-
-    python -m sepa_eval mine   --memory-dir ./demo_eval_memory
-    python -m sepa_eval report --memory-dir ./demo_eval_memory
+    sepa-eval --memory-dir demo/demo_eval_memory report --output report.md
 
 Requirements
 ------------
@@ -43,15 +38,15 @@ from datetime import datetime, timezone, timedelta
 from typing import Any
 
 # ---------------------------------------------------------------------------
-# Path bootstrap — allows running from any directory as long as AlphaBrain/
+# Path bootstrap — allows running from any directory as long as src/
 # is importable (either installed or on PYTHONPATH).
 # ---------------------------------------------------------------------------
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ALPHABRAIN_DIR = os.path.join(_HERE, "..", "AlphaBrain")
+_SRC_DIR = os.path.join(_HERE, "..", "src")
 
-if os.path.isdir(_ALPHABRAIN_DIR) and _ALPHABRAIN_DIR not in sys.path:
-    sys.path.insert(0, os.path.abspath(_ALPHABRAIN_DIR))
+if os.path.isdir(_SRC_DIR) and _SRC_DIR not in sys.path:
+    sys.path.insert(0, os.path.abspath(_SRC_DIR))
 
 try:
     from sepa_eval.memory.eval_memory import EvalMemory
@@ -67,7 +62,7 @@ try:
 except ImportError as exc:
     print(
         f"ERROR: Could not import sepa_eval — {exc}\n"
-        "Make sure you have run 'pip install -e .' from the AlphaBrain/ directory.",
+        "Make sure you have run 'pip install -e .' from the repository root.",
         file=sys.stderr,
     )
     sys.exit(1)
@@ -933,9 +928,8 @@ def main(output_dir: str, seed: int = 42) -> None:
           f"({sat_tasks} saturated, {promoted_tasks} promoted mutations)")
     print()
     out = os.path.abspath(output_dir)
-    print("  Next steps (run from AlphaBrain/):")
-    print(f"    python -m sepa_eval --memory-dir {out} report")
-    print(f"    python -m sepa_eval --memory-dir {out} mine")
+    print("  Next steps:")
+    print(f"    python -m sepa_eval --memory-dir {out} report --output report.md")
     print(f"    python -m sepa_eval --memory-dir {out} diff QwenOFT-v2.1 NeuroVLA-v1.2")
     print(f"    python -m sepa_eval --memory-dir {out} review list")
     print("=" * 60)

@@ -43,6 +43,7 @@ _VALID_JUDGE_JSON = {
 
 def test_semantic_critic_judge_200():
     """A 200 response with valid JSON is parsed into a CriticResult."""
+    pytest.importorskip("requests")
     critic = SemanticCritic(default_model="local")
     mock_resp = _make_mock_response(200, _VALID_JUDGE_JSON)
 
@@ -63,6 +64,7 @@ def test_semantic_critic_judge_200():
 
 def test_semantic_critic_judge_500():
     """A 500 response raises CriticError."""
+    pytest.importorskip("requests")
     critic = SemanticCritic(default_model="local")
     mock_resp = _make_mock_response(500)
     mock_resp.text = "Internal server error"

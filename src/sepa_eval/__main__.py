@@ -5,6 +5,7 @@ Usage:
     python -m sepa_eval <command> [options]
 
 Commands:
+    demo            Run the whole loop on a toy task (no simulator needed).
     run             Run the full 6-step evolution cycle.
     eval            Register a model and run evaluation.
     promote         Run the promotion pipeline only.
@@ -128,6 +129,46 @@ def _make_gates(memory_dir: str, gate_trials: int | None = None) -> list:
         DiscriminativePowerGate(**trial_kwargs),
         HumanReviewGate(queue_path=os.path.join(memory_dir, "human_review_queue.jsonl")),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Command: demo
+# ---------------------------------------------------------------------------
+
+
+def cmd_demo(args) -> int:
+    from sepa_eval.demo import run_demo
+
+    logger.setLevel(logging.ERROR)  # the summary below replaces the per-gate log lines
+    if args.memory_dir:
+        out = args.memory_dir
+        if os.path.exists(os.path.join(out, "eval.db")):
+            print(f"ERROR: {out} already holds an eval memory; pass an empty --memory-dir.", file=sys.stderr)
+            return 1
+    else:
+        n = 1
+        while os.path.exists(out := os.path.join("sepa_demo", f"run-{n}")):
+            n += 1
+
+    result = run_demo(out, seed=args.seed)
+    if result.cycle.error:
+        print(f"ERROR: {result.cycle.error}", file=sys.stderr)
+        return 1
+
+    def rates(sr: dict) -> str:
+        return "  ".join(f"{m} {v:>4.0%}" for m, v in sorted(sr.items(), reverse=True))
+
+    print("Toy 2D reaching task with two hand-written policies (not a robot simulator).\n")
+    print(f"1. Evaluate   success on the base task:  {rates(result.base_success)}")
+    print(f"2. Diagnose   failures by type:  {', '.join(f'{k} {v}' for k, v in result.failure_types.items())}")
+    print(f"3. Mutate     {result.cycle.candidates_generated} new scenes from the clustered failures")
+    print("4. Validate   every scene goes through the promotion gates:\n")
+    for c in result.candidates:
+        print(f"   {c['status']:<9} {c['mutation']:<17} {rates(c['success_rate'])}")
+    print(f"\n   {result.cycle.candidates_promoted} of {result.cycle.candidates_generated} promoted")
+    print(f"\nReport:   {result.report_path}")
+    print(f"Explore:  sepa-eval --memory-dir {out} status")
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -522,7 +563,7 @@ def cmd_status(args) -> int:
             cur = memory._conn.execute(f"SELECT COUNT(*) FROM {table}")
             stats[label] = cur.fetchone()[0]
 
-        for status in ("seed", "candidate", "promoted", "rejected", "archived"):
+        for status in ("seed", "candidate", "promoted", "rejected", "deferred", "archived"):
             cur = memory._conn.execute("SELECT COUNT(*) FROM tasks WHERE promotion_status = ?", (status,))
             stats[f"tasks_{status}"] = cur.fetchone()[0]
 
@@ -807,7 +848,7 @@ def _add_real_eval_args(p: argparse.ArgumentParser) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="sepa_eval",
+        prog="sepa-eval",
         description="SEPA-Eval: Self-Evolving Physical AI Evaluation System",
     )
     parser.add_argument(
@@ -817,6 +858,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     sub = parser.add_subparsers(dest="command", required=True)
+
+    # -- demo -----------------------------------------------------------------
+    p_demo = sub.add_parser("demo", help="Run the whole loop on a toy task (no simulator or GPU).")
+    p_demo.add_argument("--seed", type=int, default=0)
+    p_demo.set_defaults(func=cmd_demo)
 
     # -- run ------------------------------------------------------------------
     p_run = sub.add_parser("run", help="Run the full 6-step evolution cycle.")

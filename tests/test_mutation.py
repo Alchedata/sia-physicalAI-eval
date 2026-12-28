@@ -2,7 +2,7 @@
 Unit tests for the SEPA-Eval mutation engine.
 
 Run with:
-    pytest sepa_eval/tests/test_mutation.py -v
+    pytest tests/test_mutation.py -v
 """
 from __future__ import annotations
 

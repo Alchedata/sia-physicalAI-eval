@@ -94,3 +94,12 @@ def test_exporter_zero_failures(tmp_path: Path) -> None:
 
     assert result["episodes_exported"] == 0
     assert result["format"] == "jsonl"
+
+
+def test_lerobot_export_without_pyarrow_writes_jsonl(tmp_path: Path) -> None:
+    """Without pyarrow the files must not carry a .parquet name they don't honour."""
+    with patch.dict("sys.modules", {"pyarrow": None, "pyarrow.parquet": None}):
+        HardCaseExporter(memory=_make_mock_memory(2), output_format="lerobot").export(output_dir=str(tmp_path))
+
+    files = sorted(p.name for p in (tmp_path / "data").iterdir())
+    assert files == ["episode_000000.jsonl", "episode_000001.jsonl"]

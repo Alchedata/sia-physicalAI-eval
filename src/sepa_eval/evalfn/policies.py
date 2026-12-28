@@ -71,14 +71,13 @@ def make_qwenoft_policy_fn(
     try:
         import numpy as np
         import torch
+        from AlphaBrain.model.framework.QwenOFT import Qwenvl_OFT
         from omegaconf import OmegaConf
         from PIL import Image
-
-        from AlphaBrain.model.framework.QwenOFT import Qwenvl_OFT
     except ImportError as exc:  # pragma: no cover - env-dependent
         raise RuntimeError(
             f"make_qwenoft_policy_fn requires torch/AlphaBrain model deps: {exc}. "
-            "Run inside the alphabrain conda env."
+            "Install AlphaBrain from this repo's AlphaBrain/ directory and run in that environment."
         ) from exc
 
     cfg = OmegaConf.create(

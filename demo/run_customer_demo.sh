@@ -49,12 +49,12 @@ pause() {
   fi
 }
 
-# Resolve repo root by walking up until AlphaBrain directory is found.
+# Resolve repo root by walking up until src/sepa_eval is found.
 START_DIR="$PWD"
 ROOT_DIR=""
 CUR_DIR="$PWD"
 for _ in {1..8}; do
-  if [[ -d "$CUR_DIR/AlphaBrain" && -d "$CUR_DIR/demo" ]]; then
+  if [[ -d "$CUR_DIR/src/sepa_eval" && -d "$CUR_DIR/demo" ]]; then
     ROOT_DIR="$CUR_DIR"
     break
   fi
@@ -62,7 +62,7 @@ for _ in {1..8}; do
 done
 
 if [[ -z "$ROOT_DIR" ]]; then
-  echo "Could not find repo root containing AlphaBrain/ and demo/."
+  echo "Could not find repo root containing src/sepa_eval and demo/."
   echo "Start this script from somewhere inside the project tree."
   exit 1
 fi
@@ -73,7 +73,6 @@ elif [[ "$MEMORY_DIR" != /* ]]; then
   MEMORY_DIR="$ROOT_DIR/$MEMORY_DIR"
 fi
 
-ALPHABRAIN_DIR="$ROOT_DIR/AlphaBrain"
 REPORT_OUT="$ROOT_DIR/demo/output/report.md"
 HTML_OUT="$ROOT_DIR/demo/output/report.html"
 
@@ -84,7 +83,6 @@ echo
 echo "SEPA-Eval Customer Demo"
 echo "============================================================"
 echo "Repo root : $ROOT_DIR"
-echo "AlphaBrain: $ALPHABRAIN_DIR"
 echo "Memory dir: $MEMORY_DIR"
 echo "Output    : $REPORT_OUT"
 echo "Started in: $START_DIR"
@@ -96,8 +94,8 @@ if [[ "$REGENERATE" -eq 1 ]]; then
   echo "[Setup] Regenerating synthetic traces for a fresh demo snapshot..."
   rm -rf "$MEMORY_DIR"
   (
-    cd "$ALPHABRAIN_DIR"
-    python ../demo/generate_libero_traces.py --output-dir "$MEMORY_DIR"
+    cd "$ROOT_DIR"
+    python demo/generate_libero_traces.py --output-dir "$MEMORY_DIR"
   )
   echo
 fi
@@ -106,8 +104,8 @@ if [[ ! -d "$MEMORY_DIR" || ! -f "$MEMORY_DIR/eval.db" ]]; then
   echo "[Setup] Demo memory not found at: $MEMORY_DIR"
   echo "Generating synthetic traces now..."
   (
-    cd "$ALPHABRAIN_DIR"
-    python ../demo/generate_synthetic_traces.py --output-dir "$MEMORY_DIR"
+    cd "$ROOT_DIR"
+    python demo/generate_libero_traces.py --output-dir "$MEMORY_DIR"
   )
   echo
 fi
@@ -120,7 +118,7 @@ run_cmd() {
   echo
 }
 
-cd "$ALPHABRAIN_DIR"
+cd "$ROOT_DIR"
 
 echo "Act 1: The Problem"
 echo "Narration: 'Traditional benchmark SR can look strong while hiding failure modes.'"

@@ -212,7 +212,8 @@ class EvalMemory:
                 "SEPA_MEMORY_DIR",
                 os.path.join(os.path.dirname(os.path.abspath(db_path)), "traces"),
             )
-        self._memory_dir = memory_dir
+        # Absolute, so stored trace paths stay valid whatever the working directory is.
+        self._memory_dir = os.path.abspath(memory_dir)
         os.makedirs(self._memory_dir, exist_ok=True)
 
         # Persistent connection (WAL is set at PRAGMA level, not per-statement).
@@ -343,6 +344,13 @@ class EvalMemory:
             )
             self._conn.commit()
 
+    def _failure_rows(self, cur: sqlite3.Cursor) -> list[dict]:
+        """Row dicts whose ``trace_path`` points at the file even if the memory directory was moved."""
+        rows = [dict(row) for row in cur.fetchall()]
+        for row in rows:
+            row["trace_path"] = self.resolve_trace_path(row)
+        return rows
+
     def get_failures(
         self,
         benchmark: str | None = None,
@@ -376,7 +384,7 @@ class EvalMemory:
                 f"SELECT * FROM traces WHERE {where} ORDER BY created_at DESC LIMIT ?",
                 params,
             )
-            return [dict(row) for row in cur.fetchall()]
+            return self._failure_rows(cur)
 
     def load_trace_file(self, trace_path: str) -> EpisodeTrace:
         """Deserialise a msgpack file back to an EpisodeTrace.
@@ -515,6 +523,38 @@ class EvalMemory:
             )
             self._conn.commit()
 
+    def record_model_task_result(
+        self,
+        model_id: str,
+        task_id: str,
+        benchmark: str,
+        success_rate: float,
+        n_trials: int,
+        clean_success_rate: float | None = None,
+        avg_episode_length: float | None = None,
+    ) -> None:
+        """Insert or replace a model's success rate on a task (read by ``report`` and ``diff``)."""
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO model_task_results (
+                    model_id, task_id, benchmark, n_trials, success_rate,
+                    clean_success_rate, avg_episode_length, last_eval_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    model_id,
+                    task_id,
+                    benchmark,
+                    n_trials,
+                    success_rate,
+                    clean_success_rate,
+                    avg_episode_length,
+                    _now_iso(),
+                ),
+            )
+            self._conn.commit()
+
     def get_failures_by_cluster_window(self, last_n_runs: int = 5) -> list[dict]:
         """Return failed traces from the most recent `last_n_runs` distinct eval_run_ids."""
         # Identify the N most recent distinct eval_run_ids
@@ -542,7 +582,7 @@ class EvalMemory:
                 """,
                 recent_run_ids,
             )
-            return [dict(row) for row in cur.fetchall()]
+            return self._failure_rows(cur)
 
     def prune(self, retention_days: int = 90) -> int:
         """Delete trace files older than retention_days. DB rows are kept.
