@@ -225,6 +225,8 @@ class EvolutionLoopOrchestrator:
                 if model_ids is not None:
                     gate_kwargs["model_ids"] = model_ids
                 gate_kwargs.update(self._config.get("gate_kwargs", {}))
+                if hasattr(eval_fn, "announce"):
+                    eval_fn.announce(all_candidates)
 
                 for candidate in all_candidates:
                     task_id = getattr(candidate, "task_id", "?")
