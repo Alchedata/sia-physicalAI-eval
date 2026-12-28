@@ -22,12 +22,9 @@ The `.env` file wires them together by pointing each `*_PYTHON` variable at the 
 conda create -n alphabrain python=3.10 -y
 conda activate alphabrain
 
-cd sia-physicalAI-eval/AlphaBrain
-pip install -e .
-pip install -e ".[dev]"
-
-# SEPA-Eval optional deps
-pip install msgpack scikit-learn jinja2 pyyaml openai pyarrow pytest
+cd sia-physicalAI-eval
+pip install -e ".[dev]"            # SEPA-Eval, with its optional extras and test tools
+pip install -e "./AlphaBrain[dev]"  # AlphaBrain
 ```
 
 ---
@@ -271,9 +268,9 @@ ROBOCASA365_DATA_ROOT=/path/to/robocasa365_dataset
 ```bash
 # AlphaBrain + SEPA-Eval
 conda activate alphabrain
-cd sia-physicalAI-eval/AlphaBrain
-python -m sepa_eval status
-pytest sepa_eval/tests -q
+cd sia-physicalAI-eval
+sepa-eval status
+pytest -q
 
 # LIBERO simulator
 python -c "import libero; print('LIBERO OK:', libero.__file__)"

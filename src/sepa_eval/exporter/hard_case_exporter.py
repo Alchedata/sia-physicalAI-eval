@@ -192,9 +192,7 @@ class HardCaseExporter:
                 table = pa.Table.from_pylist(rows)
                 pq.write_table(table, str(out_file))
             else:
-                # Graceful fallback: write JSONL with .parquet extension so
-                # callers can still detect the file without crashing.
-                jsonl_file = data_dir / f"episode_{i:06d}.parquet"
+                jsonl_file = data_dir / f"episode_{i:06d}.jsonl"
                 with jsonl_file.open("w", encoding="utf-8") as fh:
                     for row in rows:
                         fh.write(json.dumps(row) + "\n")
