@@ -21,8 +21,9 @@ from sepa_eval.memory.schema import CandidateTask, TraceIdentity
 from sepa_eval.mining import FailureClusterer, SeedExtractor
 from sepa_eval.mutation import DistractorAdd, MaterialSwap, MutationError, PosePerturbation
 from sepa_eval.promotion import PromotionPipeline, SolvabilityGate, TrialPlan
-from sepa_eval.replay import ReplayError, capture_scene_config
-from tests.fake_libero import OBJECTS, FakeLiberoEnv, TimeLimit
+from sepa_eval.replay import InvalidSceneError, ReplayError, capture_scene_config, check_scene_settled
+from sepa_eval.replay.libero_replay import SETTLE_STEPS
+from tests.fake_libero import OBJECTS, FakeLiberoEnv, TimeLimit, resting_env
 
 INSTRUCTION = "pick up the black bowl on the ramekin and place it on the plate"
 
@@ -63,11 +64,11 @@ def seed_from(memory):
     return SeedExtractor(memory=memory).extract(cluster, rows)
 
 
-def eval_fn_for(env, started_at, **kwargs):
+def eval_fn_for(env, started_at):
     """An eval_fn on *env* that notes where every object is at the first policy step of each episode."""
 
     def policy(obs, instruction, model_id):
-        if env.t == kwargs.get("settle_steps", 5):
+        if env.t == SETTLE_STEPS:
             started_at.append({n: env.position(n).copy() for n in env.names})
         return [0.0] * 7
 
@@ -79,7 +80,6 @@ def eval_fn_for(env, started_at, **kwargs):
             "instruction": instruction,
             "init_states": [env.initial.copy()],
         },
-        **kwargs,
     )
 
 
@@ -100,8 +100,7 @@ def test_moved_objects_are_moved_in_the_scene_that_runs(memory):
         started_at = []
         eval_fn_for(env, started_at)(candidate, "m", 1)
 
-        original = FakeLiberoEnv()
-        moved = {n: np.linalg.norm(started_at[0][n] - original.position(n)) for n in env.names}
+        moved = {n: math.dist(started_at[0][n][:2], OBJECTS[n][0][:2]) for n in env.names}
         assert max(moved.values()) > 1e-3, f"{candidate.mutation_params} ran the original scene"
         for name in env.names:
             assert started_at[0][name] == pytest.approx(candidate.scene_config[f"{name}_pos"])
@@ -150,7 +149,7 @@ def test_hook_reports_where_objects_are_not_where_they_were_asked_to_be():
 
 @pytest.fixture()
 def scene():
-    return capture_scene_config(FakeLiberoEnv())
+    return capture_scene_config(resting_env())
 
 
 def test_objects_keep_their_height_turn_upright_and_stay_apart_and_in_reach(scene):
@@ -230,7 +229,7 @@ def judge(env, candidate):
 
 
 def test_scene_that_stays_in_place_is_scored(scene):
-    status, evidence = judge(FakeLiberoEnv(succeed_at=7), candidate_with(scene))
+    status, evidence = judge(FakeLiberoEnv(succeed_at=SETTLE_STEPS + 2), candidate_with(scene))
     assert status == "promoted" and evidence["SolvabilityGate"]["best_sr"] == 1.0
 
 
@@ -240,6 +239,23 @@ def test_scene_that_falls_or_overlaps_furniture_is_rejected(scene, position, blo
     status, evidence = judge(FakeLiberoEnv(blocked=blocked), candidate_with(scene))
     assert status == "rejected"
     assert "plate_1" in evidence["SolvabilityGate"]["invalid_scene"]
+
+
+def test_object_that_leans_over_is_rejected_but_turning_is_not(scene):
+    env = resting_env()
+    half = math.radians(40) / 2
+    env.quat("plate_1")[:] = [math.cos(half), 0.0, 0.0, math.sin(half)]
+    check_scene_settled(env, scene)
+    env.quat("plate_1")[:] = [math.cos(half), math.sin(half), 0.0, 0.0]
+    with pytest.raises(InvalidSceneError, match="plate_1 leaning 40 degrees"):
+        check_scene_settled(env, scene)
+
+
+def test_scene_recorded_in_mid_air_is_rejected_with_a_hint():
+    in_mid_air = capture_scene_config(FakeLiberoEnv())
+    status, evidence = judge(FakeLiberoEnv(), candidate_with(in_mid_air))
+    assert status == "rejected"
+    assert "before they had come to rest" in evidence["SolvabilityGate"]["invalid_scene"]
 
 
 def test_changes_the_simulator_cannot_load_are_not_scored(scene):

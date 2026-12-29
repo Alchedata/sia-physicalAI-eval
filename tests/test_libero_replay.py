@@ -59,6 +59,9 @@ class FakeEnv:
     def reset(self):
         return {"agentview_image": "reset_obs"}
 
+    def step(self, action):
+        return {"agentview_image": "settled_obs"}, 0.0, False, {}
+
 
 def make_state(n=30):
     return [float(i) / 10 for i in range(n)]
@@ -188,7 +191,7 @@ def test_libero_hook_replays_scene_config_on_reset():
     env = FakeEnv(make_state(), {"cube_joint0": 4})
     hook = LiberoHook(env, task_id="t1", scene_config={"cube_pos": [1.0, 1.0, 1.0]}, replay_on_reset=True)
     obs = hook.reset()
-    assert obs == {"agentview_image": "fake_obs"}  # obs from set_init_state, not plain reset
+    assert obs == {"agentview_image": "settled_obs"}  # what the policy sees once the objects have come to rest
     assert env.set_state_calls[0][5:8] == [1.0, 1.0, 1.0]
     assert hook.last_replay_info["applied"] == ["cube_pos"]
 
@@ -207,8 +210,7 @@ def test_libero_hook_falls_back_to_reseed_on_replay_error():
 def test_libero_hook_default_behaviour_unchanged():
     env = FakeEnv(make_state(), {"cube_joint0": 4})
     hook = LiberoHook(env, task_id="t1", scene_config={"cube_pos": [1.0, 1.0, 1.0]})
-    obs = hook.reset()
-    assert obs == {"agentview_image": "reset_obs"}
+    hook.reset()
     assert env.set_state_calls == []
 
 

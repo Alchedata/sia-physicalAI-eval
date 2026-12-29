@@ -10,12 +10,15 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from sepa_eval.replay.libero_replay import IDLE_ACTION, SETTLE_STEPS
+
 ROBOT_DOF = 9
 ROBOT_BASE = (-0.66, 0.0, 0.91)
 TABLE_HALF = 0.40  # an object whose centre leaves this square falls
 FALL_PER_STEP = 0.05
+HOVER = 0.07  # LIBERO's start states hold objects about this far above their resting place
 
-#: name -> (x, y, z), radius.  The cookies box sits on its own; the bowl stands on the ramekin.
+#: name -> resting (x, y, z), radius.  The cookies box sits on its own; the bowl stands on the ramekin.
 OBJECTS = {
     "akita_black_bowl_1": ((-0.06, 0.20, 0.97), 0.06),
     "plate_1": ((0.05, 0.02, 0.90), 0.08),
@@ -56,6 +59,7 @@ class FakeLiberoEnv:
         for i, name in enumerate(self.names):
             at = 1 + ROBOT_DOF + 7 * i
             self.initial[at : at + 3] = OBJECTS[name][0]
+            self.initial[at + 2] += HOVER
             self.initial[at + 3] = 1.0
         self.started_at = []  # object positions at the first policy step of every episode
         self._set(self.initial)
@@ -94,8 +98,8 @@ class FakeLiberoEnv:
         self.t += 1
         for name in self.names:
             pos = self.position(name)
-            if max(abs(pos[0]), abs(pos[1])) > TABLE_HALF:
-                pos[2] -= FALL_PER_STEP
+            on_table = max(abs(pos[0]), abs(pos[1])) <= TABLE_HALF
+            pos[2] = max(pos[2] - FALL_PER_STEP, OBJECTS[name][0][2] if on_table else -np.inf)
             if self.blocked is not None:
                 x, y, radius = self.blocked
                 if np.hypot(pos[0] - x, pos[1] - y) < radius:
@@ -106,6 +110,14 @@ class FakeLiberoEnv:
 
     def _obs(self):
         return {f"{n}_pos": self.position(n).copy() for n in self.names}
+
+
+def resting_env():
+    """An env whose objects have dropped onto their surfaces."""
+    env = FakeLiberoEnv()
+    for _ in range(SETTLE_STEPS):
+        env.step(IDLE_ACTION)
+    return env
 
 
 class TimeLimit:
