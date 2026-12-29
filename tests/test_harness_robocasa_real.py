@@ -4,6 +4,10 @@ RoboCasa and the policies are stand-ins (tests/fake_robocasa_package, tests/fake
 Skipped unless the harness is installed, see tests/test_harness_real.py.
 """
 
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -98,3 +102,24 @@ def test_exported_config_is_valid_for_the_harness(tmp_path):
     (written,) = entry.params["scenes"]
     assert written["instruction"] == INSTRUCTION
     assert written["scene_config"] == scene.scene_config
+
+
+def test_check_script_for_the_real_robocasa_runs_through(tmp_path):
+    """docs_analysis/scripts/robocasa_check.py, which is meant for RoboCasa itself, on the stand-in."""
+    root = Path(__file__).resolve().parents[1]
+    script = root / "docs_analysis" / "scripts" / "robocasa_check.py"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root / "src"), str(FAKES)])}
+    command = [sys.executable, str(script), "--out", str(tmp_path), "--kitchens", "1"]
+    done = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    kitchens = json.loads((tmp_path / "result.json").read_text())["kitchens"]
+    assert len(kitchens) == 6
+    for kitchen in kitchens:
+        assert "error" not in kitchen
+        for reload in (kitchen["reload"], kitchen["other_process"]):
+            assert (reload["shift"], reload["turn_deg"]) == pytest.approx((0, 0), abs=1e-4)
+        assert kitchen["robot_same_again"] == 0 < kitchen["robot_moved_by"]
+        assert any("drift" in move for move in kitchen["moves"])
+        assert kitchen["benchmark_class"]["instruction_kept"]
+        assert (tmp_path / f"{kitchen['task']}.png").is_file()
+    assert "ERROR" not in (tmp_path / "summary.txt").read_text()

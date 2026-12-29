@@ -7,6 +7,7 @@ demo/output/*
 AlphaBrain/data/
 LIBERO/
 eval_memory/
+robocasa-check*
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
