@@ -177,7 +177,7 @@ def resolve_object_addresses(env: Any, time_dim: int = MUJOCO_TIME_DIM) -> dict[
 
     addresses: dict[str, int] = {}
     for joint_name in getattr(model, "joint_names", []):
-        match = re.match(r"^(.+?)_joint\d*$", joint_name)
+        match = re.match(r"^(.+?)_joint\d*$", joint_name or "")  # robosuite lists an unnamed joint as None
         if match is None:
             continue
         obj_name = match.group(1)
@@ -228,7 +228,7 @@ def _placement_limits(env: Any, names: Iterable[str]) -> dict:
                 for geom, geom_root in enumerate(root_of_geom)
                 if geom_root == root
             )
-        base = data.body_xpos[list(model.body_names).index("robot0_base")]
+        base = data.body_xpos[model.body_name2id("robot0_base")]
         return {"radius": radius, "robot_base": [float(base[0]), float(base[1])]}
     except (AttributeError, ValueError) as exc:
         logger.warning("Object sizes are not available (%s); moved objects are only checked at replay time.", exc)

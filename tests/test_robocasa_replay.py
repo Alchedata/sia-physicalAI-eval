@@ -44,7 +44,7 @@ def moved(scene, **positions) -> dict:
 # --- recording -------------------------------------------------------------------------------------------------------
 
 
-def test_scene_holds_the_kitchen_and_every_object(scene):
+def test_scene_holds_the_kitchen_and_every_object(env, scene):
     names = {"obj", "distr_counter", "distr_drawer"}
     assert {key for key in scene if key.endswith("_pos")} == {f"{n}_pos" for n in names}
     assert scene["obj_pos"][2] == pytest.approx(fake.COUNTER_Z)  # where it came to rest, not where it was dropped
@@ -53,6 +53,7 @@ def test_scene_holds_the_kitchen_and_every_object(scene):
     assert set(kitchen["objects"]) == names
     assert all(path.startswith("lightwheel/") for path in kitchen["objects"].values())
     assert set(scene[PLACEMENT_LIMITS_KEY]["radius"]) == names
+    assert scene[PLACEMENT_LIMITS_KEY]["robot_base"] == find_kitchen(env).robot_xy.tolist()
     assert json.loads(json.dumps(scene)) == scene
 
 

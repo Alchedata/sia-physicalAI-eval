@@ -29,18 +29,23 @@ class _Model:
     def __init__(self, names):
         free = {f"{n}_joint0": (ROBOT_DOF + 7 * i, ROBOT_DOF + 7 * i + 7) for i, n in enumerate(names)}
         self._addr = free
-        self.joint_names = ("mobilebase0_joint_mobile_yaw", "robot0_joint1", "drawer_joint", *free)
-        self.body_names = ("world", "robot0_base", *(f"{n}_main" for n in names))
-        self.jnt_bodyid = [1, 1, 0] + [2 + i for i in range(len(names))]
-        self.body_rootid = list(range(len(self.body_names)))
-        self.geom_bodyid = [2 + i for i in range(len(names))]
+        self._joints = [None, None, "drawer_joint", *free]
+        self._bodies = ["world", None, None, "robot0_base", *(f"{n}_main" for n in names)]
+        # As robosuite does it: all unnamed parts share one None, so a place in these lists is not an id.
+        self.joint_names, self.body_names = (tuple(dict.fromkeys(x)) for x in (self._joints, self._bodies))
+        self.jnt_bodyid = [1, 1, 2] + [4 + i for i in range(len(names))]
+        self.body_rootid = list(range(len(self._bodies)))
+        self.geom_bodyid = [4 + i for i in range(len(names))]
         self.geom_rbound = [RADIUS] * len(names)
 
     def get_joint_qpos_addr(self, name):
         return self._addr.get(name, 0)
 
     def joint_name2id(self, name):
-        return self.joint_names.index(name)
+        return self._joints.index(name)
+
+    def body_name2id(self, name):
+        return self._bodies.index(name)
 
 
 class FakeKitchen:
@@ -113,7 +118,7 @@ class FakeKitchen:
             pos[1] = min(pos[1], COUNTER_Y[1] - RADIUS)  # the wall
             pos[2] = max(pos[2] - 0.05, COUNTER_Z) if on_counter else pos[2] - 0.05
         positions = [list(self.position(n)) for n in self.names]
-        self.sim.data.body_xpos = np.array([[0.0, 0.0, 0.0], [*self.robot_xy, 0.7], *positions])
+        self.sim.data.body_xpos = np.array([[0.0] * 3] * 3 + [[*self.robot_xy, 0.7], *positions])
         self.sim.data.geom_xpos = np.array(positions)
 
 
