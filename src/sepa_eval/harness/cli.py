@@ -8,7 +8,7 @@ import sys
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from sepa_eval.harness.config import START_STATES, scenes_config
+from sepa_eval.harness.config import ROBOCASA, ROBOCASA_SUITES, START_STATES, is_robocasa, scenes_config
 from sepa_eval.harness.results import read_aggregate, record
 from sepa_eval.harness.runner import HarnessEvalFn
 from sepa_eval.replay import unsupported_changes
@@ -16,7 +16,11 @@ from sepa_eval.replay import unsupported_changes
 
 def add_run_options(p: argparse.ArgumentParser) -> None:
     group = p.add_argument_group("options for --real-eval harness")
-    group.add_argument("--suite", default="libero_spatial", help="LIBERO suite to start from (default: libero_spatial).")
+    group.add_argument(
+        "--suite",
+        default="libero_spatial",
+        help=f"Tasks to start from: a LIBERO suite, or {', '.join(ROBOCASA_SUITES)} (default: libero_spatial).",
+    )
     group.add_argument(
         "--harness-config",
         metavar="PATH",
@@ -54,6 +58,7 @@ def add_commands(sub: Any, open_memory: Callable[[argparse.Namespace], Any]) -> 
     p.add_argument(
         "--episodes", type=int, default=START_STATES, metavar="N", help=f"Runs per scene (default: {START_STATES})."
     )
+    p.add_argument("--benchmark", choices=["libero", ROBOCASA], help="Only its scenes; needed if there are both.")
     p.add_argument("--harness-config", metavar="PATH", help="YAML with settings for vla-eval to copy over.")
     p.set_defaults(func=lambda args: cmd_export_scenes(args, open_memory(args)))
 
@@ -75,6 +80,8 @@ def cmd_export_scenes(args: argparse.Namespace, memory: Any) -> int:
     scenes = []
     for row in rows:
         scene = SimpleNamespace(**{**dict(row), "scene_config": json.loads(row["scene_config"] or "{}")})
+        if args.benchmark and is_robocasa(scene.benchmark) != (args.benchmark == ROBOCASA):
+            continue
         if problems := unsupported_changes(scene.scene_config):
             print(f"Left out {scene.task_id}: {'; '.join(problems)}", file=sys.stderr)
         else:
@@ -83,8 +90,15 @@ def cmd_export_scenes(args: argparse.Namespace, memory: Any) -> int:
         print(f"ERROR: no scenes with status '{args.status}' to export.", file=sys.stderr)
         return 1
     base = _load_yaml(args.harness_config) if args.harness_config else None
+    try:
+        config = scenes_config(scenes, args.episodes, base)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        if len({is_robocasa(s.benchmark) for s in scenes}) > 1:
+            print(f"Choose one: --benchmark libero or --benchmark {ROBOCASA}", file=sys.stderr)
+        return 1
     with open(args.output, "w", encoding="utf-8") as fh:
-        yaml.safe_dump(scenes_config(scenes, args.episodes, base), fh, sort_keys=False)
+        yaml.safe_dump(config, fh, sort_keys=False)
     print(f"Wrote {len(scenes)} scene(s), {args.episodes} runs each, to {args.output}")
     print(f"Run it:   vla-eval run --config {args.output} --server-url ws://<model server>")
     print("Read it:  sepa-eval import-harness <results>/*_aggregate.json --model <id>")

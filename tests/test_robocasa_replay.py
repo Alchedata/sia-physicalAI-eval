@@ -37,6 +37,10 @@ def poses(env) -> dict:
     return {n: [*kitchen.position(n), *kitchen.quat(n)] for n in kitchen.object_placements}
 
 
+def forward(distance) -> dict:
+    return {"action.end_effector_position": [distance, 0.0, 0.0]}
+
+
 def moved(scene, **positions) -> dict:
     return {**scene, **{f"{name}_pos": [*xy, scene[f"{name}_pos"][2]] for name, xy in positions.items()}}
 
@@ -90,7 +94,7 @@ def test_moved_object_stands_where_the_scene_puts_it(env, scene):
     obs = reset_kitchen(env, 0, {**moved(scene, obj=(0.2, -0.3)), "obj_quat": half_turn})
     assert poses(env)["obj"] == pytest.approx([0.2, -0.3, fake.COUNTER_Z, *half_turn])
     assert poses(env)["distr_counter"][:3] == pytest.approx(scene["distr_counter_pos"])
-    assert obs["video.robot0_agentview_left"] == pytest.approx([0.2, -0.3, fake.COUNTER_Z])  # the policy sees it there
+    assert fake.seen_at(obs["video.robot0_agentview_left"]) == pytest.approx([0.2, -0.3], abs=0.01)  # what a policy sees
 
 
 def test_trials_differ_only_in_where_the_robot_starts(env, scene):
@@ -155,7 +159,7 @@ def test_other_envs_are_refused():
 def test_recorded_failure_becomes_moved_scenes_that_load(env, tmp_path):
     memory = EvalMemory(str(tmp_path / "eval.db"), str(tmp_path / "traces"))
     identity = TraceIdentity("t1", "run", "robocasa365", TASK, "Pick the food ...", "model", "")
-    trace = run_robocasa_episode_with_trace(env, TASK, lambda obs: [0.0], memory, identity, seed=SEED, max_steps=5)
+    trace = run_robocasa_episode_with_trace(env, TASK, lambda _: forward(0.0), memory, identity, seed=SEED, max_steps=5)
     assert (trace.rollout.success, trace.rollout.episode_length) == (False, 5)
     (row,) = memory.query("SELECT * FROM traces")
     stored = memory.load_trace_file(memory.resolve_trace_path(row)).scene.scene_config
@@ -174,7 +178,7 @@ def test_recorded_failure_becomes_moved_scenes_that_load(env, tmp_path):
 def test_episode_ends_on_success(env, tmp_path):
     memory = EvalMemory(str(tmp_path / "eval.db"), str(tmp_path / "traces"))
     identity = TraceIdentity("t1", "run", "robocasa365", TASK, "Pick the food ...", "model", "")
-    trace = run_robocasa_episode_with_trace(env, TASK, lambda obs: [1.0], memory, identity, seed=SEED, max_steps=5)
+    trace = run_robocasa_episode_with_trace(env, TASK, lambda _: forward(1.0), memory, identity, seed=SEED, max_steps=5)
     memory.close()
     assert (trace.rollout.success, trace.rollout.episode_length) == (True, 1)
 

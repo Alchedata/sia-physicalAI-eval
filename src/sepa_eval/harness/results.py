@@ -14,7 +14,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sepa_eval.harness.config import INVALID_SCENE_KEY, START_SCENE_KEY
+from sepa_eval.harness.config import INSTRUCTION_KEY, INVALID_SCENE_KEY, ROBOCASA, START_SCENE_KEY, is_robocasa
 from sepa_eval.memory.schema import EpisodeTrace, RolloutData, SceneConfig, TraceIdentity, TraceLabels
 
 
@@ -24,9 +24,9 @@ class HarnessEpisode:
 
     run_id: str
     suite: str
-    task_id: int
+    task_id: int | str  # RoboCasa365 names its tasks, LIBERO numbers them
     instruction: str
-    episode: int  # number of the start state
+    episode: int  # number of the start state, or of the kitchen
     success: bool
     steps: int
     scene_id: str | None = None  # set if the episode ran a SEPA-Eval scene
@@ -50,13 +50,16 @@ def read_aggregate(path: str | Path) -> list[HarnessEpisode]:
     if data.get("partial"):
         raise ValueError(f"{path} is incomplete: some episodes never ran. Finish the run and export it again.")
     params = (data.get("config") or {}).get("params") or {}
+    robocasa = is_robocasa((data.get("config") or {}).get("benchmark") or "")
     folder = path.name.removesuffix("_aggregate.json")[:96]  # the harness cuts it there
 
     episodes = []
     for task in data["tasks"]:
         for ep in task["episodes"]:
-            if "task_id" not in ep:
-                raise ValueError(f"{path}: only LIBERO results can be read, and {data['benchmark']} is something else")
+            if "task_id" not in ep and not robocasa:
+                raise ValueError(
+                    f"{path}: only results of LIBERO and RoboCasa365 can be read, and {data['benchmark']} is neither"
+                )
             metrics = ep.get("metrics") or {}
             error = None
             if ep.get("failure_reason"):
@@ -72,9 +75,9 @@ def read_aggregate(path: str | Path) -> list[HarnessEpisode]:
             episodes.append(
                 HarnessEpisode(
                     run_id=str(data.get("eval_id") or path.stem),
-                    suite=ep.get("suite") or params.get("suite", ""),
-                    task_id=ep["task_id"],
-                    instruction=ep.get("instruction") or ep.get("name") or task["task"],
+                    suite=ROBOCASA if robocasa else ep.get("suite") or params.get("suite", ""),
+                    task_id=ep.get("env_name") or task["task"] if robocasa else ep["task_id"],
+                    instruction=metrics.get(INSTRUCTION_KEY) or ep.get("instruction") or ep.get("name") or task["task"],
                     episode=params.get("first_episode", 0) + ep["episode_id"],
                     success=success,
                     steps=ep.get("steps") or 0,
@@ -115,7 +118,7 @@ def to_trace(episode: HarnessEpisode, model_id: str) -> EpisodeTrace:
             success=episode.success,
             failure_step=None if episode.success else max(0, episode.steps - 10),
         ),
-        # A LIBERO episode ends on success or at the step limit, never on a detected mistake.
+        # An episode ends on success or at the step limit, never on a detected mistake.
         labels=TraceLabels(failure_type=None if episode.success else "timeout"),
     )
 

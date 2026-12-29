@@ -14,11 +14,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
-from vla_eval.benchmarks.base import StepResult
 from vla_eval.benchmarks.libero.benchmark import LIBEROBenchmark
-from vla_eval.types import EpisodeResult, Observation, Task
+from vla_eval.types import Observation, Task
 
-from sepa_eval.harness.config import INVALID_SCENE_KEY, START_SCENE_KEY, TASK_ID_KEY
+from sepa_eval.harness.config import TASK_ID_KEY
+from sepa_eval.harness.scene_results import SceneResults
 from sepa_eval.replay import (
     InvalidSceneError,
     ReplayError,
@@ -29,7 +29,7 @@ from sepa_eval.replay import (
 )
 
 
-class SepaLiberoBenchmark(LIBEROBenchmark):
+class SepaLiberoBenchmark(SceneResults, LIBEROBenchmark):
     """
     Args:
         scenes: ``[{"scene_id", "instruction", "scene_config"}, ...]``, all from ``suite``.  None runs the plain suite.
@@ -41,8 +41,6 @@ class SepaLiberoBenchmark(LIBEROBenchmark):
         super().__init__(**kwargs)
         self._scenes = {s["scene_id"]: s for s in scenes} if scenes is not None else None
         self._first_episode = first_episode
-        self._start_scene: dict = {}
-        self._invalid_scene: str | None = None
 
     def get_tasks(self) -> list[Task]:
         tasks = super().get_tasks()
@@ -88,22 +86,12 @@ class SepaLiberoBenchmark(LIBEROBenchmark):
         try:
             check_scene_settled(self._env, scene_config)
         except InvalidSceneError as exc:
-            # Not raised: a shard whose first episodes all crash is taken for a broken machine and stops.
             self._invalid_scene = str(exc)
         return obs
 
     def make_obs(self, raw_obs: Any, task: Task) -> Observation:
         # The model has to see the instruction, not the name that tells scenes apart.
         return super().make_obs(raw_obs, {**task, "name": task.get("instruction", task["name"])})
-
-    def check_done(self, step_result: StepResult) -> bool:
-        return self._invalid_scene is not None or super().check_done(step_result)
-
-    def get_step_result(self, step_result: StepResult) -> EpisodeResult:
-        result = {**super().get_step_result(step_result), START_SCENE_KEY: self._start_scene}
-        if self._invalid_scene is not None:
-            result.update({"success": False, INVALID_SCENE_KEY: self._invalid_scene})
-        return result
 
 
 class _SceneStartStates:

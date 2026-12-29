@@ -1,9 +1,11 @@
 """SEPA-Eval against the real vla-evaluation-harness 0.11.0: its command line, orchestrator, model server, recording,
-and export.  LIBERO, the policies, and Docker are stand-ins (tests/fake_libero_package).
+and export.  LIBERO, the policies, and Docker are stand-ins (tests/fake_libero_package).  RoboCasa365 has its own file,
+tests/test_harness_robocasa_real.py.
 
 Skipped unless the harness is installed: ``pip install -e ".[dev,harness]"``, Python 3.11 or newer.
 """
 
+import contextlib
 import json
 import os
 import socket
@@ -31,18 +33,17 @@ FAKES = Path(__file__).resolve().parent / "fake_libero_package"
 VLA_EVAL = str(Path(sys.executable).with_name("vla-eval"))
 
 
-@pytest.fixture(scope="module")
-def servers(tmp_path_factory):
-    """One real model server per stand-in policy."""
-    logs = tmp_path_factory.mktemp("servers")
+@contextlib.contextmanager
+def model_servers(script: Path, kinds, logs: Path):
+    """One real model server per stand-in policy; gives ``{kind: url}``."""
     processes, urls = [], {}
     try:
-        for kind in ("strong", "weak", "lost", "dying"):
+        for kind in kinds:
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 port = s.getsockname()[1]
             with (logs / kind).open("w") as log:
-                command = [sys.executable, str(FAKES / "model_server.py"), kind, str(port)]
+                command = [sys.executable, str(script), kind, str(port)]
                 processes.append(subprocess.Popen(command, stdout=log, stderr=log))
             urls[kind] = f"ws://127.0.0.1:{port}"
             for _ in range(150):
@@ -58,6 +59,13 @@ def servers(tmp_path_factory):
         for process in processes:
             process.terminate()
             process.wait()
+
+
+@pytest.fixture(scope="module")
+def servers(tmp_path_factory):
+    kinds = ("strong", "weak", "lost", "dying")
+    with model_servers(FAKES / "model_server.py", kinds, tmp_path_factory.mktemp("servers")) as urls:
+        yield urls
 
 
 @pytest.fixture
@@ -187,12 +195,13 @@ def test_docker_gets_the_package_and_the_config(servers, tmp_path, monkeypatch):
         run_harness([entry], servers["strong"], tmp_path / "work", base_config=base, command=(VLA_EVAL,))
 
 
-def test_benchmark_class_needs_nothing_the_harness_image_lacks():
+@pytest.mark.parametrize("module", ["benchmark", "robocasa_benchmark"])
+def test_benchmark_class_needs_nothing_the_harness_image_lacks(module):
     """The image has the harness's own dependencies, not SEPA-Eval's."""
     code = (
         "import json, sys\n"
         "for name in ('sklearn', 'jinja2', 'scipy'): sys.modules[name] = None\n"
-        "import sepa_eval.harness.benchmark\n"
+        f"import sepa_eval.harness.{module}\n"
         "print(json.dumps(sorted({m.split('.')[0] for m in sys.modules})))\n"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)

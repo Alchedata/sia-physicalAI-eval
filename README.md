@@ -82,7 +82,7 @@ src/sepa_eval/
   critics/        Semantic critic (VLM), safety critic, robustness critic
   promotion/      Validation pipeline, promotion gates, run budget, human review queue
   evalfn/         LIBERO eval_fn and policy adapters (random, WebSocket, AlphaBrain)
-  harness/        Runs LIBERO through AI2's vla-evaluation-harness, and exports scenes to it
+  harness/        Runs LIBERO and RoboCasa365 through AI2's vla-evaluation-harness, and exports scenes to it
   replay/         Records where objects stand, and starts LIBERO or RoboCasa365 with them moved
   orchestrator/   Self-evolution loop
   exporter/       Hard-case dataset export (jsonl + LeRobot parquet)
@@ -269,13 +269,14 @@ Default storage root: `SEPA_MEMORY_DIR` env var, or `./eval_memory/`.
 ## Run Policies with vla-evaluation-harness
 
 [vla-evaluation-harness](https://github.com/allenai/vla-evaluation-harness), published by Ai2, serves many robot policies and
-runs the simulator in Docker. SEPA-Eval can use it for every rollout, so neither LIBERO nor the model has to
-be installed next to SEPA-Eval.
+runs the simulator in Docker. SEPA-Eval can use it for every rollout, so neither LIBERO, RoboCasa365, nor the model
+has to be installed next to SEPA-Eval.
 
 > Tested with the real harness, version 0.11.0: its command line, model server, recording, and export, with stand-ins for
-> LIBERO and the policies. It has **not** been run in the harness's container, in LIBERO itself, or with a real model yet.
+> LIBERO, RoboCasa365, and the policies. It has **not** been run in the harness's containers, in either simulator, or with a
+> real model yet.
 
-You need `pip install -e ".[harness]"`, Docker with the harness's LIBERO image, and one running model server per policy.
+You need `pip install -e ".[harness]"`, Docker with the harness's image for the benchmark, and one running model server per policy.
 The server configs are in the harness's repository:
 
 ```bash
@@ -292,6 +293,15 @@ sepa-eval run --real-eval harness --suite libero_spatial --harness-shards 8 \
   --models pi05=ws://localhost:8000,smolvla=ws://localhost:8001
 ```
 
+For RoboCasa365, pull `ghcr.io/allenai/vla-evaluation-harness/robocasa365:latest`, serve policies trained for it (the harness
+has a config for GR00T N1.5, `configs/model_servers/groot/robocasa365.yaml`), and choose its tasks with `--suite`:
+
+| `--suite` | Tasks |
+|---|---|
+| `robocasa365_pick_place` | 6 in which one loose object is picked up, so that moving it changes the task |
+| `robocasa365_atomic` | the 18 single-skill tasks of the benchmark's "Atomic-Seen" set, which include those 6 |
+| `robocasa365` | all 50 evaluation tasks |
+
 Promoted scenes can be run on any other policy, as a benchmark in the harness itself:
 
 ```bash
@@ -300,11 +310,16 @@ vla-eval run --config scenes.yaml --server-url ws://localhost:8002 --output-dir 
 sepa-eval import-harness results/*_aggregate.json --model other-policy
 ```
 
-`import-harness` also reads runs of the harness's own LIBERO benchmark. Those do not say where the objects stood, so their
+`import-harness` also reads runs of the harness's own LIBERO and RoboCasa365 benchmarks. Those do not say where the objects stood, so their
 failures cannot be turned into moved scenes.
 
-- Start states, settling, cameras, step limits, and the success check are the harness's own. `--max-steps` has no effect here.
-- LIBERO has 50 start states per task, so 50 runs per scene and policy is the most you can ask for.
+- Start states, kitchens, settling, cameras, step limits, and the success check are the harness's own. `--max-steps` has no effect here.
+- LIBERO has 50 start states per task, so 50 runs per scene and policy is the most you can ask for. RoboCasa365 has no such
+  limit: runs of a scene differ in where the robot starts.
+- RoboCasa365 episodes end at the first success the harness credits, not at the step limit. That saves time and changes no
+  score.
+- One config holds scenes of one benchmark, because each has its own image. If you have both, use
+  `export-scenes --benchmark libero` or `--benchmark robocasa365`.
 - Crashed episodes are not counted as failures: the scene is deferred, with the reason. The harness's own `mean_success` does
   count them.
 - `scenes.yaml` mounts the SEPA-Eval package from where it is installed. On another machine, export it again there.
@@ -391,8 +406,9 @@ critics, and promotion pipeline. `tests/alphabrain/` checks the contract with Al
 `tests/test_moved_objects.py` follows a moved object from recording to replay on a stand-in for LIBERO without real physics.
 `tests/test_robocasa_replay.py` does the same for a RoboCasa365 kitchen.
 `tests/test_harness.py` runs the connection to vla-evaluation-harness against a stand-in.
-`tests/test_harness_real.py` does the same against the real one and is skipped unless it is installed
-(`pip install -e ".[dev,harness]"`, 11 tests, about a minute). No test runs a simulator or a real model.
+`tests/test_harness_robocasa.py` does so for RoboCasa365.
+`tests/test_harness_real.py` and `tests/test_harness_robocasa_real.py` use the real harness and are skipped unless it is
+installed (`pip install -e ".[dev,harness]"`, 17 tests, about a minute). No test runs a simulator or a real model.
 
 > **Known environment pitfall:** on some Anaconda installs an outdated `threadpoolctl`
 > makes scikit-learn's DBSCAN crash with `AttributeError: 'NoneType' object has no
@@ -417,9 +433,9 @@ Known gaps before a real result:
 - the classifier's `out_of_reach` rule counts the gripper command, so LIBERO's ±1 gripper actions always trigger it
 - `report` and `diff` need success rates written with `EvalMemory.record_model_task_result`; only the demo does that today
 - `--real-eval libero` can load moved objects only: distractor, material, paraphrase, and horizon candidates are deferred with the reason
-- `--real-eval harness` has the same limit, and has not been run in LIBERO or in the harness's container yet
+- `--real-eval harness` has the same limit, and has not been run in LIBERO, in RoboCasa365, or in the harness's containers yet
 - with `--real-eval harness` all failures look alike ("timeout"), so one cycle builds its new scenes from one failed episode
-- everything about RoboCasa has been tested on a stand-in only, and nothing yet runs policies on moved RoboCasa scenes
+- everything about RoboCasa365 has been tested on a stand-in only: no kitchen has been simulated yet
 
 See [TODOS.md](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/TODOS.md) for the detailed checklist.
 
