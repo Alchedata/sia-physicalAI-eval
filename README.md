@@ -399,8 +399,8 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-29, on Linux with Python 3.11 and 3.13: **263 passed, 2 skipped** in about 25 seconds. Skipped are a
-placeholder for a live-simulator run and, without the harness, its tests.
+On 2026-12-29, on Linux with Python 3.13: **274 passed, 3 skipped** in about 30 seconds. Skipped are a placeholder for a
+live-simulator run and, without the harness, its tests. With Python 3.11 and the harness: 291 passed, 1 skipped.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
 critics, and promotion pipeline. `tests/alphabrain/` checks the contract with AlphaBrain's policy server using fake models.
