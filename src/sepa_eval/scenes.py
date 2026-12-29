@@ -56,9 +56,9 @@ def split_pose_key(key: str) -> tuple[str, str] | None:
 def _pose_key(key: str, value: Any) -> tuple[str, str] | None:
     """(object, "pos" | "quat" | "rot") if the entry is a pose, else None."""
     parsed = split_pose_key(key)
-    if parsed is None or not isinstance(value, Sequence) or len(value) not in _LENGTHS[parsed[1]]:
+    if parsed is None or not hasattr(value, "__len__") or len(value) not in _LENGTHS[parsed[1]]:
         return None
-    return parsed if all(isinstance(v, Real) for v in value) else None
+    return parsed if all(isinstance(v, Real) and math.isfinite(v) for v in value) else None
 
 
 def setting(scene: Any) -> str:

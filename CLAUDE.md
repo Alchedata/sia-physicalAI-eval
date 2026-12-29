@@ -32,7 +32,7 @@ src/sepa_eval/
   hooks/          # BenchmarkAdapter protocol + LiberoHook, RobocasaHook
   memory/         # EvalMemory (SQLite + msgpack file store), schema.py
   mining/         # failure clustering, FailureStepDetector
-  mutation/       # PosePerturbation, MaterialSwap, DistractorAdd, etc.
+  mutation/       # DirectedMoves (default moves of `run`), PosePerturbation, MaterialSwap, DistractorAdd, etc.
   critics/        # semantic critic (VLM), safety critic, robustness critic
   promotion/      # validation pipeline + promotion gates
   orchestrator/   # self-evolution loop

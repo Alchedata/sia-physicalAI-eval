@@ -48,6 +48,7 @@ too. **So far the RoboCasa365 part has only been tested on a stand-in, not in Ro
 
 - **Structured trace recording** — every episode writes its observations, actions, outcome, and failure step to a crash-safe SQLite + msgpack store
 - **Failure mining** — heuristic detectors (timeout, out-of-reach, grasp, contact dynamics, recovery, pose, distractor, language) feed into DBSCAN clustering over compact trace embeddings
+- **Directed search** — the next object moves are chosen from what earlier scenes showed, so runs go where one model works and another fails; see [below](#where-the-next-scenes-come-from)
 - **Scenario mutation** — pose perturbation, material swap, distractor injection, instruction paraphrase, and horizon extension operators generate harder task candidates from failure seeds
 - **Critic ensemble** — semantic critic (VLM judge), safety critic (force/collision heuristics), and robustness critic score the failed traces
 - **Error bars** — every success rate comes with a 95% interval, and a scene is accepted only if the gap between two models is unlikely to be chance; close calls end as `undecided` and can get more runs
@@ -82,7 +83,7 @@ src/sepa_eval/
   hooks/          BenchmarkAdapter protocol + LiberoHook, RobocasaHook
   memory/         EvalMemory (SQLite WAL + msgpack trace store), schema
   mining/         FailureStepDetector, DBSCAN clustering, seed extraction
-  mutation/       PosePerturbation, MaterialSwap, DistractorAdd, InstructionParaphrase, HorizonExtension
+  mutation/       DirectedMoves, PosePerturbation, MaterialSwap, DistractorAdd, InstructionParaphrase, HorizonExtension
   critics/        Semantic critic (VLM), safety critic, robustness critic
   promotion/      Validation pipeline, promotion gates, run budget, human review queue
   evalfn/         LIBERO eval_fn and policy adapters (random, WebSocket, AlphaBrain)
@@ -200,6 +201,54 @@ deferred, because no gate can check it.
 
 ---
 
+## Where the Next Scenes Come From
+
+`sepa-eval run` starts from recorded failures and moves the objects of those scenes. By default the moves are **directed**:
+
+1. It draws 300 random moves that keep objects apart and, if the robot cannot drive, within its reach.
+2. A random forest learns each model's success rate from the scenes of the same task that were judged before: where the
+   objects stood, how far they were turned, and how far apart they were. Its trees vote on every move: would one model
+   solve this scene, and another mostly fail?
+3. Among the moves with the most votes, it takes the nine that lie farthest from all scenes tried so far.
+
+Until eight scenes of a task have been judged there is nothing to learn from, and it only spreads the moves out. So the
+search gets better when you call `run` again with the same `--memory-dir`. The gates judge every scene on new runs, so a
+wrong guess costs runs but does not lower the bar. `--moves random` turns the search off.
+
+This is how it compares **on simulated success rates, not in a robot simulator**. Every repeat draws a table with five
+objects and a hidden rule for when the weaker model fails. All arms use the same gates and 2,000 runs, about 50 scenes with
+two models. The numbers are promoted scenes, mean of 100 repeats
+([script](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/docs_analysis/scripts/directed_moves.py)). In
+parentheses: how many of them clearly differ, by more than 2 cm (or 10° if the rule is about turning), in the object that
+the rule is about.
+
+| The weaker model fails once an object was | random | always far | directed |
+|---|---|---|---|
+| moved to one side, by more than 3 to 6 cm | 4.3 (3.5) | 11.5 (7.0) | **31.8 (10.9)** |
+| moved in two directions at once, by more than 2 to 4 cm | 1.7 (1.3) | 4.5 (3.0) | **14.7 (4.5)** |
+| turned by more than 10 to 20° | 8.6 (2.5) | 23.2 (2.8) | **32.7** (2.7) |
+| moved 3 to 6 cm closer to its neighbour | 2.3 (2.0) | 3.8 (3.1) | **16.4 (9.3)** |
+| moved to one side, but 3 cm further both models fail | 3.2 (2.4) | 6.2 (4.0) | **14.8 (5.2)** |
+| moved at all | 33.9 (17.8) | 46.7 (26.4) | 47.6 (26.9) |
+| two of these rules, for two objects | 6.2 (6.1) | 14.5 (14.3) | **32.6 (31.2)** |
+| (never: both models are equally good) | 0.0 | 0.0 | 0.0 |
+
+How to read this:
+
+- "Always far" is random too, but every object may move up to 10 cm and turn up to 30°. That alone does much better than
+  the mixed distances of `--moves random`.
+- Many directed scenes resemble each other in what matters, so the numbers in parentheses are the fairer ones. With 1,000
+  runs for each arm the lead over "always far" is smaller, and for turned objects there is none.
+- With two rules, directed moves found both in 56% of the repeats, no more often than "always far".
+- The simulated rules are simple, and closeness to a neighbour is one of the things the forest is shown. Whether real
+  policies fail in regions that can be learned like this is not known yet.
+
+The idea of learning from past outcomes with decision trees while keeping test cases apart comes from
+[FATE-VLA](https://github.com/pablovalle/FATE-VLA), and that of testing where the outcome is open from RoboGate. The
+implementation is our own.
+
+---
+
 ## How a Scene Is Judged
 
 A success rate from 20 runs is a rough estimate: 10 of 20 fits any true rate from about 30% to 70%. So the gates look at
@@ -217,7 +266,7 @@ intervals, not only at the measured numbers.
    `undecided`. `sepa-eval promote --status undecided --gate-trials 100` goes on from the 50 runs it has.
 
 The chance of accepting even one scene on which all models are equally good is at most 5% **for a whole batch**, however
-many scenes are in it. That budget is split evenly over the scenes and over all pairs of models, and each further look at
+many scenes are in it. Every `run` is a batch of its own. That budget is split evenly over the scenes and over all pairs of models, and each further look at
 a scene may use half of what is left. It covers this one mistake only. The 50%, 60%, and 20-point thresholds are compared
 with the measured rates.
 
@@ -412,8 +461,8 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-29, on Linux with Python 3.13: **275 passed, 3 skipped** in about 30 seconds. Skipped are a placeholder for a
-live-simulator run and, without the harness, its tests. With Python 3.11 and the harness: 292 passed, 1 skipped.
+On 2026-12-29, on Linux with Python 3.13: **294 passed, 3 skipped** in about 30 seconds. Skipped are a placeholder for a
+live-simulator run and, without the harness, its tests. With Python 3.11 and the harness: 311 passed, 1 skipped.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
 critics, and promotion pipeline. `tests/alphabrain/` checks the contract with AlphaBrain's policy server using fake models.
@@ -447,6 +496,8 @@ Known gaps before a real result:
 
 - no trained model has been run on a moved scene yet, in LIBERO or anywhere else
 - two scenes with the same objects count as different as soon as one object moved more than 2 cm, whether it matters or not
+- directed moves learn for each task separately, so a suite with ten tasks needs about eight judged scenes in every one; in
+  RoboCasa365 every recorded kitchen counts as a task of its own, because its furniture and objects are different
 - objects are moved without regard to the instruction: "the bowl next to the plate" may end up elsewhere
 - `sepa-eval run` does not label failure types by itself; call `FailureClassifier` when you record a trace, as the demo does
 - the classifier's `out_of_reach` rule counts the gripper command, so LIBERO's ±1 gripper actions always trigger it

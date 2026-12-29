@@ -209,7 +209,7 @@ def test_cycle_says_why_a_trace_without_positions_gave_no_candidates(tmp_path, c
     record_failures(mem, NoSim())
     mem.close()
     assert main(["--memory-dir", str(tmp_path), "run"]) == 0
-    assert "PosePerturbation on trace" in (out := capsys.readouterr().out)
+    assert "DirectedMoves on trace" in (out := capsys.readouterr().out)
     assert "no object positions" in out
 
 

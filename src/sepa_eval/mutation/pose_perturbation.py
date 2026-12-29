@@ -11,8 +11,8 @@ import copy
 import logging
 import math
 import random
-from itertools import combinations
-from typing import Any
+from itertools import combinations, product
+from typing import Any, Iterable
 
 from sepa_eval.mutation.base_operator import MutationError, MutationOperator
 from sepa_eval.scenes import PLACEMENT_LIMITS_KEY, split_pose_key
@@ -90,40 +90,49 @@ class PosePerturbation(MutationOperator):
             If the seed holds no object positions, holds malformed ones, or leaves
             no room to move anything.
         """
+        return self._candidates(
+            self._moved_scenes(seed_scene_config, product(self.delta_pos, self.delta_rot_deg)),
+            instruction=seed_instruction,
+            parent_task_id=parent_task_id,
+            benchmark=benchmark,
+        )
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def _candidates(self, moved_scenes: list[tuple[dict, dict]], **seed: str) -> list:
+        return [self._make_candidate(scene_config=scene, mutation_params=move, **seed) for scene, move in moved_scenes]
+
+    def _moved_scenes(
+        self, seed_scene_config: dict, moves: Iterable[tuple[float, float]], retry: bool = True
+    ) -> list[tuple[dict, dict]]:
+        """``[(moved scene, {"delta_pos": ..., "delta_rot_deg": ...})]``, one for each of *moves* that found room.
+
+        Without *retry*, a move that found no room is not tried again if it comes up again.
+        """
         if not any((split_pose_key(key) or ("", ""))[1] == "pos" for key in seed_scene_config):
             raise MutationError(
                 "the seed scene has no object positions (no `<object>_pos` keys), so there is nothing to move. "
                 "Traces recorded before object poses were stored have to be recorded again."
             )
 
-        candidates = []
-        for dp in self.delta_pos:
-            for dr in self.delta_rot_deg:
-                try:
-                    perturbed = self._perturb(seed_scene_config, dp, dr)
-                except (TypeError, ValueError, KeyError) as exc:
-                    raise MutationError(f"PosePerturbation failed (delta_pos={dp}, delta_rot_deg={dr}): {exc}") from exc
-                if perturbed is None:
-                    logger.warning("No free, reachable placement for delta_pos=%s, delta_rot_deg=%s; skipped.", dp, dr)
-                    continue
-
-                candidates.append(
-                    self._make_candidate(
-                        parent_task_id=parent_task_id,
-                        benchmark=benchmark,
-                        instruction=seed_instruction,
-                        scene_config=perturbed,
-                        mutation_params={"delta_pos": dp, "delta_rot_deg": dr},
-                    )
-                )
-
-        if not candidates:
+        scenes, no_room = [], set()
+        for dp, dr in moves:
+            if not retry and (dp, dr) in no_room:
+                continue
+            try:
+                moved = self._perturb(seed_scene_config, dp, dr)
+            except (TypeError, ValueError, KeyError) as exc:
+                raise MutationError(f"{self.name} failed (delta_pos={dp}, delta_rot_deg={dr}): {exc}") from exc
+            if moved is None:
+                logger.warning("No free, reachable placement for delta_pos=%s, delta_rot_deg=%s; skipped.", dp, dr)
+                no_room.add((dp, dr))
+            else:
+                scenes.append((moved, {"delta_pos": dp, "delta_rot_deg": dr}))
+        if not scenes:
             raise MutationError("no free, reachable placement was found for the objects of this scene")
-        return candidates
-
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
+        return scenes
 
     def _perturb(self, config: dict, delta_pos: float, delta_rot_deg: float) -> dict | None:
         """Return a copy of *config* with its objects moved, or None if no allowed placement was found."""
