@@ -9,7 +9,7 @@ pick-and-place tasks it checks:
 * the benchmark class: the harness's own reset, observation, and step on a moved scene
 
 Writes result.json after every step, so a run that is cut short still says something, and one picture per task (left:
-recorded, right: an accepted moved scene).
+recorded, right: an accepted moved scene).  results.zip has all of it.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 import traceback
+import zipfile
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -76,6 +77,9 @@ def main() -> int:
             (args.out / "result.json").write_text(json.dumps(result, indent=1))
     text = summary(result)
     (args.out / "summary.txt").write_text(text + "\n")
+    with zipfile.ZipFile(args.out / "results.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        for file in [args.out / "result.json", args.out / "summary.txt", *sorted(args.out.glob("*.png"))]:
+            archive.write(file, file.name)
     print(f"\n----- summary -----\n{text}")
     return 0
 

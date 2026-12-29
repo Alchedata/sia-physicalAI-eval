@@ -30,6 +30,5 @@ docker run --rm --network none \
     python /sepa/docs_analysis/scripts/robocasa_check.py --out /out "$@" 2>"$out/log.txt" ||
     { tail -20 "$out/log.txt"; exit 1; }
 
-tar -czf "$out.tar.gz" -C "$(dirname "$out")" "$(basename "$out")"
 echo
-echo "Done. Send back the summary above, or better this file: $out.tar.gz"
+echo "Done. Send back this file: $out/results.zip  (or at least the summary above)"
