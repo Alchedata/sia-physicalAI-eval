@@ -38,6 +38,10 @@ sepa-eval demo
 
 SEPA-Eval goes after all three by making the benchmark itself an output of the evaluation process.
 
+It starts from the scenes of an existing benchmark. The main one is [RoboCasa365](https://robocasa.ai): household tasks for a
+mobile robot in kitchens that are built from a seed, on which current policies still have a lot of room. LIBERO is supported
+too. **So far the RoboCasa365 part has only been tested on a stand-in, not in RoboCasa** (see [Status](#current-status)).
+
 ---
 
 ## Key Capabilities
@@ -51,7 +55,7 @@ SEPA-Eval goes after all three by making the benchmark itself an output of the e
 - **Hard-case export** — failed episodes exported as `jsonl` or LeRobot-style parquet datasets, for use as training data
 - **Self-evolution loop** — a single orchestrator command runs the full Evaluate → Diagnose → Generate → Validate → Promote → Report cycle
 - **`/judge` VLM endpoint** — the policy server exposes an opt-in HTTP judge endpoint (`--judge_port` / `SEPA_JUDGE_PORT`) so the semantic critic can reuse the loaded VLA/VLM; graceful GPT-4o-mini fallback
-- **Mutation replay** — pose-mutated scene configs are re-applied to LIBERO via MuJoCo init-state injection, then checked: a scene whose objects fall, tip over, or get pushed away is rejected, and a change that cannot be loaded is reported instead of scored
+- **Mutation replay** — scenes with moved objects are loaded back into the simulator (RoboCasa365: the same kitchen is rebuilt from its seed; LIBERO: poses are written into the start state), then checked: a scene whose objects fall, tip over, or get pushed away is rejected, and a change that cannot be loaded is reported instead of scored
 
 ---
 
@@ -189,9 +193,10 @@ sepa-eval --memory-dir sepa_demo/run-1 export-hard-cases --output hard_cases --f
    Each call has to make new runs; if yours walks through a list of start states, take a `first_trial` argument to go on
    where the last call stopped
 
-For LIBERO, `sepa-eval run --real-eval libero --policy <spec>` wires up the included `eval_fn`, and
-`--real-eval harness` runs any policy that vla-evaluation-harness can serve. Without an `eval_fn`,
-`sepa-eval run` still mines and mutates, but every candidate is deferred, because no gate can check it.
+`sepa-eval run --real-eval harness` brings its own: it runs any policy that vla-evaluation-harness can serve, on RoboCasa365 or
+LIBERO, see [below](#run-policies-with-vla-evaluation-harness). For LIBERO without that harness there is
+`--real-eval libero --policy <spec>`. Without an `eval_fn`, `sepa-eval run` still mines and mutates, but every candidate is
+deferred, because no gate can check it.
 
 ---
 
@@ -237,9 +242,14 @@ Compared with the rule used before, on simulated runs ([script](https://github.c
 | Scenes with true rates of 70% and 35% accepted, in a batch of 50 | 62% | 35%, and 64% undecided |
 | Runs per model and scene | 50 | 20 to 50 |
 
-LIBERO stores 50 start states per task. Runs beyond that repeat them and are no longer independent, so the intervals come
-out too narrow; `--real-eval libero` warns about it. A mutated scene fixes the pose of every object, so its runs differ
-only in the robot's start pose and in the policy's own randomness. The result then holds for that exact layout.
+A mutated scene fixes the pose of every object, so its runs differ only in the robot's start pose and in the policy's own
+randomness. The result then holds for that exact layout.
+
+- **RoboCasa365** draws the robot's start position for each run by its own rule, usually up to 15 cm one way and 5 cm
+  the other. SEPA-Eval seeds that draw with the number of the run, so there is no limit on the number of runs,
+  and run 7 of a scene starts from the same position for every model.
+- **LIBERO** stores 50 start states per task. Runs beyond that repeat them and are no longer independent, so the intervals
+  come out too narrow; `--real-eval libero` warns about it.
 
 ---
 
@@ -276,31 +286,32 @@ has to be installed next to SEPA-Eval.
 > LIBERO, RoboCasa365, and the policies. It has **not** been run in the harness's containers, in either simulator, or with a
 > real model yet.
 
-You need `pip install -e ".[harness]"`, Docker with the harness's image for the benchmark, and one running model server per policy.
-The server configs are in the harness's repository:
+You need `pip install -e ".[harness]"`, Docker with the harness's image for the benchmark, and one running model server per
+policy. The harness's repository has the server configs, for RoboCasa365 one for GR00T N1.5. With two of its checkpoints:
 
 ```bash
-docker pull ghcr.io/allenai/vla-evaluation-harness/libero:latest
-vla-eval serve -c configs/model_servers/lerobot/pi05_libero.yaml --address 0.0.0.0:8000      # its own terminal
-vla-eval serve -c configs/model_servers/lerobot/smolvla_libero.yaml --address 0.0.0.0:8001   # its own terminal
+docker pull ghcr.io/allenai/vla-evaluation-harness/robocasa365:latest
+# each in its own terminal, with ROBOCASA365_GROOT_CKPT set to another checkpoint
+vla-eval serve -c configs/model_servers/groot/robocasa365.yaml --address 0.0.0.0:8000
+vla-eval serve -c configs/model_servers/groot/robocasa365.yaml --address 0.0.0.0:8001
 ```
 
-Then run the loop. It evaluates the original suite, moves objects in scenes where a policy failed, and sends the new scenes
+Then run the loop. It evaluates the original tasks, moves objects in scenes where a policy failed, and sends the new scenes
 through the gates:
 
 ```bash
-sepa-eval run --real-eval harness --suite libero_spatial --harness-shards 8 \
-  --models pi05=ws://localhost:8000,smolvla=ws://localhost:8001
+sepa-eval run --real-eval harness --harness-shards 8 \
+  --models early=ws://localhost:8000,late=ws://localhost:8001
 ```
 
-For RoboCasa365, pull `ghcr.io/allenai/vla-evaluation-harness/robocasa365:latest`, serve policies trained for it (the harness
-has a config for GR00T N1.5, `configs/model_servers/groot/robocasa365.yaml`), and choose its tasks with `--suite`:
+`--suite` chooses the tasks:
 
 | `--suite` | Tasks |
 |---|---|
-| `robocasa365_pick_place` | 6 in which one loose object is picked up, so that moving it changes the task |
-| `robocasa365_atomic` | the 18 single-skill tasks of the benchmark's "Atomic-Seen" set, which include those 6 |
-| `robocasa365` | all 50 evaluation tasks |
+| `robocasa365_pick_place` (default) | 6 tasks of RoboCasa365 in which one loose object is picked up, so that moving it changes the task |
+| `robocasa365_atomic` | the 18 single-skill tasks of its "Atomic-Seen" set, which include those 6 |
+| `robocasa365` | all its 50 evaluation tasks |
+| `libero_spatial`, `libero_object`, ... | a LIBERO suite; needs the image `ghcr.io/allenai/vla-evaluation-harness/libero:latest` and policies trained for LIBERO, such as `configs/model_servers/lerobot/pi05_libero.yaml` |
 
 Promoted scenes can be run on any other policy, as a benchmark in the harness itself:
 
@@ -310,12 +321,11 @@ vla-eval run --config scenes.yaml --server-url ws://localhost:8002 --output-dir 
 sepa-eval import-harness results/*_aggregate.json --model other-policy
 ```
 
-`import-harness` also reads runs of the harness's own LIBERO and RoboCasa365 benchmarks. Those do not say where the objects stood, so their
-failures cannot be turned into moved scenes.
+`import-harness` also reads runs of the harness's own LIBERO and RoboCasa365 benchmarks. Those do not say where the objects
+stood, so their failures cannot be turned into moved scenes.
 
 - Start states, kitchens, settling, cameras, step limits, and the success check are the harness's own. `--max-steps` has no effect here.
-- LIBERO has 50 start states per task, so 50 runs per scene and policy is the most you can ask for. RoboCasa365 has no such
-  limit: runs of a scene differ in where the robot starts.
+- For LIBERO, 50 runs per scene and policy is the most you can ask for, because it has 50 start states per task.
 - RoboCasa365 episodes end at the first success the harness credits, not at the step limit. That saves time and changes no
   score.
 - One config holds scenes of one benchmark, because each has its own image. If you have both, use
@@ -377,6 +387,9 @@ contains, and where every object came to rest. `sepa_eval.replay.reset_kitchen(e
 same kitchen again with the objects where the scene puts them, and a different robot start position for each trial. If
 another version of RoboCasa builds a different kitchen from the seed, it refuses.
 
+Moved objects are kept from overlapping, as in LIBERO, but not within a fixed distance of the robot: this one drives. An
+object that falls off the counter or is pushed out of a drawer makes the scene invalid, and it is rejected.
+
 > Written from RoboCasa 1.0.1's code and tested on a stand-in. It has **not** been run in RoboCasa itself yet.
 
 ---
@@ -399,8 +412,8 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-29, on Linux with Python 3.13: **274 passed, 3 skipped** in about 30 seconds. Skipped are a placeholder for a
-live-simulator run and, without the harness, its tests. With Python 3.11 and the harness: 291 passed, 1 skipped.
+On 2026-12-29, on Linux with Python 3.13: **275 passed, 3 skipped** in about 30 seconds. Skipped are a placeholder for a
+live-simulator run and, without the harness, its tests. With Python 3.11 and the harness: 292 passed, 1 skipped.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
 critics, and promotion pipeline. `tests/alphabrain/` checks the contract with AlphaBrain's policy server using fake models.
@@ -442,6 +455,7 @@ Known gaps before a real result:
 - `--real-eval harness` has the same limit, and has not been run in LIBERO, in RoboCasa365, or in the harness's containers yet
 - with `--real-eval harness` all failures look alike ("timeout"), so one cycle builds its new scenes from one failed episode
 - everything about RoboCasa365 has been tested on a stand-in only: no kitchen has been simulated yet
+- in RoboCasa365 an object inside a drawer or a toaster has little room, so many of its moves will probably be rejected
 
 See [TODOS.md](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/TODOS.md) for the detailed checklist.
 

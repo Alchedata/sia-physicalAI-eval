@@ -34,11 +34,11 @@ class PosePerturbation(MutationOperator):
     -----------------
     - ``<object>_pos`` / ``<object>_pose`` → x and y shifted
     - ``<object>_quat`` (w, x, y, z) / ``<object>_rot`` (euler) → turned about z
-    - ``placement_limits`` (optional; LIBERO recordings have it) → object radii and
-      the robot base.  When present, objects stacked on each other move together,
-      no two objects are moved into each other, and none is moved beyond
-      ``max_reach`` metres from the base.  Furniture is not covered: the LIBERO
-      eval_fn checks the loaded scene for that.
+    - ``placement_limits`` (optional; recordings have it) → object radii and, if
+      the robot cannot drive (LIBERO), its base.  When present, objects stacked on
+      each other move together, no two objects are moved into each other, and none
+      is moved beyond ``max_reach`` metres from the base.  Furniture is not
+      covered: the loaded scene is checked for that.
     """
 
     name = "PosePerturbation"
