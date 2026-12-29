@@ -83,7 +83,7 @@ src/sepa_eval/
   promotion/      Validation pipeline, promotion gates, run budget, human review queue
   evalfn/         LIBERO eval_fn and policy adapters (random, WebSocket, AlphaBrain)
   harness/        Runs LIBERO through AI2's vla-evaluation-harness, and exports scenes to it
-  replay/         LIBERO init-state replay for mutated scene configs
+  replay/         Records where objects stand, and starts LIBERO or RoboCasa365 with them moved
   orchestrator/   Self-evolution loop
   exporter/       Hard-case dataset export (jsonl + LeRobot parquet)
   registry/       models.yaml-backed model registry + DB sync
@@ -344,7 +344,25 @@ LIBERO starts with its objects in mid-air, so the recorder first waits 10 idle s
 keeps those resting poses; that is what pose mutations move. Traces recorded without poses, or before the objects had
 come to rest, have to be recorded again: they are refused with a message.
 
-RoboCasa: replace `libero_trace_hook` with `robocasa_trace_hook` and `run_robocasa_episode_with_trace`.
+### RoboCasa365
+
+```python
+import gymnasium as gym
+import robocasa.wrappers.gym_wrapper  # registers the envs
+from sepa_eval.hooks.robocasa_trace_hook import run_robocasa_episode_with_trace
+
+env = gym.make("robocasa/PickPlaceCounterToCabinet", split="pretrain")
+trace = run_robocasa_episode_with_trace(
+    env, "PickPlaceCounterToCabinet", policy_fn, memory, identity, seed=0, max_steps=750
+)
+```
+
+RoboCasa has no stored start states: each episode builds a kitchen from a seed. The trace keeps that seed, what the kitchen
+contains, and where every object came to rest. `sepa_eval.replay.reset_kitchen(env, 0, scene_config, trial=n)` builds the
+same kitchen again with the objects where the scene puts them, and a different robot start position for each trial. If
+another version of RoboCasa builds a different kitchen from the seed, it refuses.
+
+> Written from RoboCasa 1.0.1's code and tested on a stand-in. It has **not** been run in RoboCasa itself yet.
 
 ---
 
@@ -366,12 +384,13 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-29, on Linux with Python 3.11 and 3.13: **247 passed, 2 skipped** in about 25 seconds. Skipped are a
+On 2026-12-29, on Linux with Python 3.11 and 3.13: **263 passed, 2 skipped** in about 25 seconds. Skipped are a
 placeholder for a live-simulator run and, without the harness, its tests.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
 critics, and promotion pipeline. `tests/alphabrain/` checks the contract with AlphaBrain's policy server using fake models.
 `tests/test_moved_objects.py` follows a moved object from recording to replay on a stand-in for LIBERO without real physics.
+`tests/test_robocasa_replay.py` does the same for a RoboCasa365 kitchen.
 `tests/test_harness.py` runs the connection to vla-evaluation-harness against a stand-in.
 `tests/test_harness_real.py` does the same against the real one and is skipped unless it is installed
 (`pip install -e ".[dev,harness]"`, 11 tests, about a minute). No test runs a simulator or a real model.
@@ -406,7 +425,7 @@ Known gaps before a real result:
 - `--real-eval libero` can load moved objects only: distractor, material, paraphrase, and horizon candidates are deferred with the reason
 - `--real-eval harness` has the same limit, and has not been run in LIBERO or in the harness's container yet
 - with `--real-eval harness` all failures look alike ("timeout"), so one cycle builds its new scenes from one failed episode
-- RoboCasa hooks are tested against stubs only and record no object poses, so those traces cannot seed pose mutations
+- everything about RoboCasa has been tested on a stand-in only, and nothing yet runs policies on moved RoboCasa scenes
 
 See [TODOS.md](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/TODOS.md) for the detailed checklist.
 

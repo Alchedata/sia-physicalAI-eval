@@ -44,6 +44,9 @@ class _Model:
     def joint_name2id(self, name):
         return self.joint_names.index(name)
 
+    def body_name2id(self, name):
+        return self.body_names.index(name)
+
 
 class FakeLiberoEnv:
     """Only what sepa_eval touches.  ``blocked`` is an (x, y, radius) fixture that pushes objects out."""
