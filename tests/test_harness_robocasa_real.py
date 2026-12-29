@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -122,4 +123,5 @@ def test_check_script_for_the_real_robocasa_runs_through(tmp_path):
         assert any("drift" in move for move in kitchen["moves"])
         assert kitchen["benchmark_class"]["instruction_kept"]
         assert (tmp_path / f"{kitchen['task']}.png").is_file()
+    assert len(zipfile.ZipFile(tmp_path / "results.zip").namelist()) == 8
     assert "ERROR" not in (tmp_path / "summary.txt").read_text()
