@@ -28,7 +28,7 @@ src/sepa_eval/
   demo/           # toy 2D task behind `sepa-eval demo`
   evalfn/         # LIBERO eval_fn and policy adapters
   harness/        # runs LIBERO through AI2's vla-evaluation-harness; only harness/benchmark.py imports vla_eval
-  replay/         # LIBERO init-state replay of mutated scenes
+  replay/         # loads mutated scenes: LIBERO (init states) and RoboCasa365 (seed + object poses)
   hooks/          # BenchmarkAdapter protocol + LiberoHook, RobocasaHook
   memory/         # EvalMemory (SQLite + msgpack file store), schema.py
   mining/         # failure clustering, FailureStepDetector

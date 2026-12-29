@@ -52,7 +52,7 @@ SEPA-Eval goes after all three by making the benchmark itself an output of the e
 - **Hard-case export** — failed episodes exported as `jsonl` or LeRobot-style parquet datasets, for use as training data
 - **Self-evolution loop** — a single orchestrator command runs the full Evaluate → Diagnose → Generate → Validate → Promote → Report cycle
 - **`/judge` VLM endpoint** — the policy server exposes an opt-in HTTP judge endpoint (`--judge_port` / `SEPA_JUDGE_PORT`) so the semantic critic can reuse the loaded VLA/VLM; graceful GPT-4o-mini fallback
-- **Mutation replay** — pose-mutated scene configs are re-applied to LIBERO via MuJoCo init-state injection, then checked: a scene whose objects fall or get pushed away is rejected, and a change that cannot be loaded is reported instead of scored
+- **Mutation replay** — pose-mutated scene configs are re-applied to LIBERO via MuJoCo init-state injection, then checked: a scene whose objects fall, tip over, or get pushed away is rejected, and a change that cannot be loaded is reported instead of scored
 
 ---
 
@@ -84,7 +84,7 @@ src/sepa_eval/
   promotion/      Validation pipeline, promotion gates, run budget, human review queue
   evalfn/         LIBERO eval_fn and policy adapters (random, WebSocket, AlphaBrain)
   harness/        Runs LIBERO through AI2's vla-evaluation-harness, and exports scenes to it
-  replay/         LIBERO init-state replay for mutated scene configs
+  replay/         Records where objects stand, and starts LIBERO or RoboCasa365 with them moved
   orchestrator/   Self-evolution loop
   exporter/       Hard-case dataset export (jsonl + LeRobot parquet)
   registry/       models.yaml-backed model registry + DB sync
@@ -389,10 +389,29 @@ trace = run_libero_episode_with_trace(
 )
 ```
 
-The trace keeps the pose of every movable object at the start of the episode; that is what pose mutations move. Traces
-recorded without them have to be recorded again: mutating one now fails with a message instead of returning a copy.
+LIBERO starts with its objects in mid-air, so the recorder first waits 10 idle steps for them to come to rest. The trace
+keeps those resting poses; that is what pose mutations move. Traces recorded without poses, or before the objects had
+come to rest, have to be recorded again: they are refused with a message.
 
-RoboCasa: replace `libero_trace_hook` with `robocasa_trace_hook` and `run_robocasa_episode_with_trace`.
+### RoboCasa365
+
+```python
+import gymnasium as gym
+import robocasa.wrappers.gym_wrapper  # registers the envs
+from sepa_eval.hooks.robocasa_trace_hook import run_robocasa_episode_with_trace
+
+env = gym.make("robocasa/PickPlaceCounterToCabinet", split="pretrain")
+trace = run_robocasa_episode_with_trace(
+    env, "PickPlaceCounterToCabinet", policy_fn, memory, identity, seed=0, max_steps=750
+)
+```
+
+RoboCasa has no stored start states: each episode builds a kitchen from a seed. The trace keeps that seed, what the kitchen
+contains, and where every object came to rest. `sepa_eval.replay.reset_kitchen(env, 0, scene_config, trial=n)` builds the
+same kitchen again with the objects where the scene puts them, and a different robot start position for each trial. If
+another version of RoboCasa builds a different kitchen from the seed, it refuses.
+
+> Written from RoboCasa 1.0.1's code and tested on a stand-in. It has **not** been run in RoboCasa itself yet.
 
 ---
 
@@ -414,12 +433,13 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-29, on Linux with Python 3.11 and 3.13: **264 passed, 2 skipped** in about 30 seconds. Skipped are a
+On 2026-12-29, on Linux with Python 3.11 and 3.13: **282 passed, 2 skipped** in about 30 seconds. Skipped are a
 placeholder for a live-simulator run and, without the harness, its tests.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
 critics, and promotion pipeline. `tests/alphabrain/` checks the contract with AlphaBrain's policy server using fake models.
 `tests/test_moved_objects.py` follows a moved object from recording to replay on a stand-in for LIBERO without real physics.
+`tests/test_robocasa_replay.py` does the same for a RoboCasa365 kitchen.
 `tests/test_harness.py` runs the connection to vla-evaluation-harness against a stand-in.
 `tests/test_harness_real.py` does the same against the real one and is skipped unless it is installed
 (`pip install -e ".[dev,harness]"`, 11 tests, about a minute). No test runs a simulator or a real model.
@@ -438,11 +458,17 @@ What has been run on LIBERO so far ([log](https://github.com/Alchedata/sia-physi
 action head, none successful, and 15 candidates judged with a random policy, all rejected as unsolvable. Because of a bug
 fixed since, all 15 ran the original scene. The run says nothing about any model or any mutated scene.
 
+On 2026-12-29 moved objects were checked in LIBERO's physics, without camera images or a model: 171 moved scenes from 19
+tasks. 155 came to rest where they were put (80 of 90 in `libero_spatial`) and were still there 30 steps later. The other
+16 were rejected because an object tipped over, fell, or was pushed away. One cycle with a random policy ran from recording
+to the gates.
+
 Known gaps before a real result:
 
-- recording, moving, and settling objects has been tested on a stand-in, not yet in LIBERO itself
+- no trained model has been run on a moved scene yet, in LIBERO or anywhere else
 - two scenes with the same objects count as different as soon as one object moved more than 2 cm, whether it matters or not
-- directed moves learn for each task separately, so a suite with ten tasks needs about eight judged scenes in every one
+- directed moves learn for each task separately, so a suite with ten tasks needs about eight judged scenes in every one; in
+  RoboCasa365 every recorded kitchen counts as a task of its own, because its furniture and objects are different
 - objects are moved without regard to the instruction: "the bowl next to the plate" may end up elsewhere
 - `sepa-eval run` does not label failure types by itself; call `FailureClassifier` when you record a trace, as the demo does
 - the classifier's `out_of_reach` rule counts the gripper command, so LIBERO's ±1 gripper actions always trigger it
@@ -450,7 +476,7 @@ Known gaps before a real result:
 - `--real-eval libero` can load moved objects only: distractor, material, paraphrase, and horizon candidates are deferred with the reason
 - `--real-eval harness` has the same limit, and has not been run in LIBERO or in the harness's container yet
 - with `--real-eval harness` all failures look alike ("timeout"), so one cycle builds its new scenes from one failed episode
-- RoboCasa hooks are tested against stubs only and record no object poses, so those traces cannot seed pose mutations
+- everything about RoboCasa has been tested on a stand-in only, and nothing yet runs policies on moved RoboCasa scenes
 
 See [TODOS.md](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/TODOS.md) for the detailed checklist.
 
