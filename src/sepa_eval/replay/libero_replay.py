@@ -52,6 +52,12 @@ FREE_JOINT_QPOS_DIM = 7
 
 #: how far (metres) an object may drift from its configured position while the scene settles.
 SETTLE_TOLERANCE = 0.01
+#: how far (degrees) it may lean over meanwhile; turning about the vertical axis does not count.
+LEAN_TOLERANCE_DEG = 10.0
+#: LIBERO's start states hold objects several cm above their resting place.  Like AlphaBrain and AI2's harness,
+#: wait this many steps with this action for them to drop before the policy takes over.
+SETTLE_STEPS = 10
+IDLE_ACTION = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0)
 #: MaterialSwap output; nothing here can apply it to a compiled model yet.
 _MATERIAL_KEYS = ("material", "texture", "friction_coeff")
 
@@ -236,25 +242,44 @@ def _placement_limits(env: Any, names: Iterable[str]) -> dict:
 
 
 def check_scene_settled(env: Any, scene_config: dict, tolerance: float = SETTLE_TOLERANCE) -> None:
-    """Raise ``InvalidSceneError`` if an object is no longer where *scene_config* put it.
+    """Raise ``InvalidSceneError`` if an object is no longer where *scene_config* put it, or has tipped over.
 
     Call this after a few idle steps.  An object placed inside another one gets pushed
-    out, and one placed past an edge falls, so both show up as drift.
+    out, one placed past an edge falls, and one placed on an edge leans.  *scene_config* has
+    to hold resting poses, as recordings do: an object that starts in mid-air counts as fallen.
     """
     current = capture_scene_config(env)
     drifted = []
     for key, value in scene_config.items():
         parsed = split_pose_key(key)
-        if parsed is None or parsed[1] != "pos":
+        if parsed is None:
             continue
-        drift = math.dist(value[:3], current[f"{parsed[0]}_pos"])
-        if drift > tolerance:
-            drifted.append(f"{parsed[0]} by {drift * 100:.1f} cm")
+        obj, kind = parsed
+        if kind == "pos":
+            drift = math.dist(value[:3], current[f"{obj}_pos"])
+            if drift > tolerance:
+                drifted.append(f"{obj} by {drift * 100:.1f} cm")
+        else:
+            quat = _normalize_quat(value) if kind == "quat" else euler_to_quat(value)
+            lean = _lean_deg(quat, current[f"{obj}_quat"])
+            if lean > LEAN_TOLERANCE_DEG:
+                drifted.append(f"{obj} leaning {lean:.0f} degrees")
     if drifted:
         raise InvalidSceneError(
             f"Objects did not stay where the scene puts them (moved while settling: {', '.join(drifted)}). "
-            "They overlap something or have nothing under them."
+            "They overlap something, have nothing under them, or were recorded before they had come to rest."
         )
+
+
+def _lean_deg(quat_a: Sequence[float], quat_b: Sequence[float]) -> float:
+    """Angle between the vertical axes of two (w, x, y, z) orientations."""
+
+    def up(q: Sequence[float]) -> tuple[float, float, float]:
+        w, x, y, z = q
+        return 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)
+
+    cosine = sum(a * b for a, b in zip(up(quat_a), up(quat_b), strict=True))
+    return math.degrees(math.acos(max(-1.0, min(1.0, cosine))))
 
 
 def unsupported_changes(scene_config: dict) -> list[str]:

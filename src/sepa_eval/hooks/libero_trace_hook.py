@@ -17,6 +17,7 @@ from sepa_eval.memory.schema import (
     TraceIdentity,
 )
 from sepa_eval.replay import ReplayError, capture_scene_config, replay_scene_config
+from sepa_eval.replay.libero_replay import IDLE_ACTION, SETTLE_STEPS
 
 if TYPE_CHECKING:
     from sepa_eval.memory import EvalMemory
@@ -82,8 +83,8 @@ class LiberoHook:
         failures degrade gracefully to a plain reset ("reseed" mode) and are
         recorded in ``self.last_replay_info``.
 
-        The object poses the episode really starts from are read back afterwards
-        and become part of :meth:`get_scene_config`.
+        In a simulator, the objects are then given :data:`SETTLE_STEPS` idle steps to
+        come to rest.  Their resting poses become part of :meth:`get_scene_config`.
         """
         obs = self._env.reset()
         # Some LIBERO env implementations return None from reset() and
@@ -110,6 +111,9 @@ class LiberoHook:
                 self._last_replay_info = {"error": str(exc), "mode": "reseed_fallback"}
 
         try:
+            capture_scene_config(self._env)  # raises if there is no simulator to wait for
+            for _ in range(SETTLE_STEPS):
+                obs, _done, _info = self.step(list(IDLE_ACTION))
             self._object_poses = capture_scene_config(self._env)
         except ReplayError as exc:
             self._object_poses = {}
