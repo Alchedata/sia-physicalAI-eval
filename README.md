@@ -213,24 +213,30 @@ wrong guess costs runs but does not lower the bar. `--moves random` turns the se
 This is how it compares **on simulated success rates, not in a robot simulator**. Every repeat draws a table with five
 objects and a hidden rule for when the weaker model fails. All arms use the same gates and 2,000 runs, about 50 scenes with
 two models. The numbers are promoted scenes, mean of 100 repeats
-([script](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/docs_analysis/scripts/directed_moves.py)):
+([script](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/docs_analysis/scripts/directed_moves.py)). In
+parentheses: how many of them clearly differ, by more than 2 cm (or 10° if the rule is about turning), in the object that
+the rule is about.
 
-| The weaker model fails if | random | always far | directed |
+| The weaker model fails once an object was | random | always far | directed |
 |---|---|---|---|
-| one object is 3 to 6 cm to one side | 4.3 | 11.5 | **31.8** |
-| it is off in two directions at once | 1.7 | 4.5 | **14.7** |
-| it is turned by 10 to 20° | 8.6 | 23.2 | **32.7** |
-| it is close to its neighbour | 2.3 | 3.8 | **16.4** |
-| one side, but a bit further both models fail | 3.2 | 6.2 | **14.8** |
-| it was moved at all | 33.9 | 46.7 | 47.6 |
-| two of these rules for two objects | 6.2 | 14.5 | **32.6** |
-| never: both models are equally good | 0.0 | 0.0 | 0.0 |
+| moved to one side, by more than 3 to 6 cm | 4.3 (3.5) | 11.5 (7.0) | **31.8 (10.9)** |
+| moved in two directions at once, by more than 2 to 4 cm | 1.7 (1.3) | 4.5 (3.0) | **14.7 (4.5)** |
+| turned by more than 10 to 20° | 8.6 (2.5) | 23.2 (2.8) | **32.7** (2.7) |
+| moved 3 to 6 cm closer to its neighbour | 2.3 (2.0) | 3.8 (3.1) | **16.4 (9.3)** |
+| moved to one side, but 3 cm further both models fail | 3.2 (2.4) | 6.2 (4.0) | **14.8 (5.2)** |
+| moved at all | 33.9 (17.8) | 46.7 (26.4) | 47.6 (26.9) |
+| two of these rules, for two objects | 6.2 (6.1) | 14.5 (14.3) | **32.6 (31.2)** |
+| (never: both models are equally good) | 0.0 | 0.0 | 0.0 |
 
-"Always far" is random too, but every object may move up to 10 cm and turn up to 30°. That alone does better than the
-mixed distances of `--moves random`, and with half the runs it is as good as directed moves for turned objects. Many of
-the directed scenes are alike: counting only scenes in which the decisive object stands somewhere else, the first row is
-3.9, 9.5, and 18.5. With two rules, directed moves found both in 56% of the repeats, no more often than "always far".
-Whether real policies fail in regions that can be learned like this is not known yet.
+How to read this:
+
+- "Always far" is random too, but every object may move up to 10 cm and turn up to 30°. That alone does much better than
+  the mixed distances of `--moves random`.
+- Many directed scenes resemble each other in what matters, so the numbers in parentheses are the fairer ones. With 1,000
+  runs for each arm the lead over "always far" is smaller, and for turned objects there is none.
+- With two rules, directed moves found both in 56% of the repeats, no more often than "always far".
+- The simulated rules are simple, and closeness to a neighbour is one of the things the forest is shown. Whether real
+  policies fail in regions that can be learned like this is not known yet.
 
 The idea of learning from past outcomes with decision trees while keeping test cases apart comes from
 [FATE-VLA](https://github.com/pablovalle/FATE-VLA), and that of testing where the outcome is open from RoboGate. The
@@ -255,7 +261,7 @@ intervals, not only at the measured numbers.
    `undecided`. `sepa-eval promote --status undecided --gate-trials 100` goes on from the 50 runs it has.
 
 The chance of accepting even one scene on which all models are equally good is at most 5% **for a whole batch**, however
-many scenes are in it. That budget is split evenly over the scenes and over all pairs of models, and each further look at
+many scenes are in it. Every `run` is a batch of its own. That budget is split evenly over the scenes and over all pairs of models, and each further look at
 a scene may use half of what is left. It covers this one mistake only. The 50%, 60%, and 20-point thresholds are compared
 with the measured rates.
 
@@ -408,7 +414,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-29, on Linux with Python 3.11 and 3.13: **260 passed, 2 skipped** in about 30 seconds. Skipped are a
+On 2026-12-29, on Linux with Python 3.11 and 3.13: **264 passed, 2 skipped** in about 30 seconds. Skipped are a
 placeholder for a live-simulator run and, without the harness, its tests.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,

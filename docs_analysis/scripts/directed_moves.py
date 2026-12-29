@@ -4,7 +4,9 @@
 This is not a robot simulator.  Every repeat draws a table with five objects and a rule for when the weaker model fails,
 for instance "one of the objects was moved more than 4 cm in some direction" or "it came close to its neighbour".  A run
 is a coin flip with the success rate that the rule gives.  Everything else is the shipped code: moves, duplicate removal,
-gates, and memory.  Each arm starts with an empty memory and stops at the same number of runs.
+gates, and memory.  "Clearly different" scenes are more than 2 cm apart in the object that decides (10 degrees for
+"turned"); the objects that do not matter are ignored.  Each arm starts with an empty memory and stops at the same number
+of runs.
 
     random    PosePerturbation as it is: moves of up to 2, 5, and 10 cm
     far       the same, but always up to 10 cm and 30 degrees; needs no learning
@@ -149,16 +151,16 @@ def run_arm(job):
 
     if rule == "equal":
         return arm, rule, len(promoted), 0, 0
-    clearly_new = []
-    for scene in promoted:  # looking only at the object that decides
-        decisive = (world.target, world.other) if rule == "two rules" else (world.target,)
-        spots = [scene[f"{obj}_pos"][:2] for obj in decisive]
-        turn = 2 * math.atan2(scene[f"{world.target}_quat"][3], scene[f"{world.target}_quat"][0])
-        if all(
-            max(map(math.dist, spots, seen)) > 0.02 or abs(turn - seen_turn) > math.radians(10)
-            for seen, seen_turn in clearly_new
-        ):
-            clearly_new.append((spots, turn))
+    clearly_new = []  # looking only at what decides: the place of one or two objects, or the turn of one
+    for scene in promoted:
+        if rule == "turned":
+            decisive = [[2 * math.atan2(scene[f"{world.target}_quat"][3], scene[f"{world.target}_quat"][0])]]
+        else:
+            objects = (world.target, world.other) if rule == "two rules" else (world.target,)
+            decisive = [scene[f"{obj}_pos"][:2] for obj in objects]
+        enough = math.radians(10) if rule == "turned" else 0.02
+        if all(max(map(math.dist, decisive, seen)) > enough for seen in clearly_new):
+            clearly_new.append(decisive)
     found = set().union(*(world.broken_rules(scene) for scene in promoted))
     return arm, rule, len(promoted), len(clearly_new), len(found)
 
@@ -176,7 +178,7 @@ def main():
             jobs = [(arm, rule, i, budget) for rule in RULES for arm in arms for i in range(args.repeats)]
             results = pool.map(run_arm, jobs, chunksize=4)
             print(f"\n{budget} runs, mean of {args.repeats} repeats")
-            print(f"{'':10} {'promoted scenes':^26}  {'decisive object elsewhere':^26}")
+            print(f"{'':10} {'promoted scenes':^26}  {'clearly different ones':^26}")
             print(f"{'':10} {''.join(f'{arm:>9}' for arm in arms)}  {''.join(f'{arm:>9}' for arm in arms)}")
             for rule in RULES:
                 rows = {arm: [r[2:] for r in results if r[:2] == (arm, rule)] for arm in arms}

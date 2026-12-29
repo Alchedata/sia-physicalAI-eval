@@ -70,6 +70,10 @@ def test_a_pose_key_without_a_pose_is_just_a_setting():
     assert setting(scene(camera_pos="front")) != setting(scene(camera_pos="side"))
 
 
+def test_a_position_that_is_not_finite_matches_nothing():
+    assert duplicates([scene(x=math.inf)], [scene()]) == []
+
+
 def test_the_first_of_a_batch_stays_and_its_duplicates_do_not_chain():
     """0 and 1.5 cm are duplicates, and so are 1.5 and 3 cm, but 3 cm is new next to the scene that was kept."""
     a, b, c = scene(x=0.0), scene(x=0.015), scene(x=0.03)

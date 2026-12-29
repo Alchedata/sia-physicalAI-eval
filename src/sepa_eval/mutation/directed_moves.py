@@ -88,7 +88,7 @@ class DirectedMoves(PosePerturbation):
         task = SimpleNamespace(benchmark=benchmark, instruction=seed_instruction, scene_config=seed_scene_config)
         known = self._known_scenes(setting(task))
         moves = list(product(self.delta_pos, self.delta_rot_deg))
-        pool = self._moved_scenes(seed_scene_config, islice(cycle(moves), self.pool_size))
+        pool = self._moved_scenes(seed_scene_config, islice(cycle(moves), self.pool_size), retry=False)
         chosen = self._choose(len(moves), seed_scene_config, [scene for scene, _ in pool], known)
         return self._candidates(
             [pool[i] for i in chosen],
@@ -137,7 +137,8 @@ class DirectedMoves(PosePerturbation):
             votes, importance = np.ones(len(pool)), np.ones(pool_x.shape[1])
 
         spread = pool_x.std(axis=0)
-        scale = np.sqrt(importance) / np.where(spread > 0, spread, 1.0)
+        # What no move changes says nothing, but rounding leaves a spread, as for the gap inside a stack of objects.
+        scale = np.where(spread > 1e-6, np.sqrt(importance) / np.maximum(spread, 1e-6), 0.0)
         known_x, pool_x = known_x * scale, pool_x * scale
         distance = np.min([np.linalg.norm(pool_x - x, axis=1) for x in known_x], axis=0)
         chosen: list[int] = []
@@ -151,7 +152,12 @@ class DirectedMoves(PosePerturbation):
             shares = ", ".join(f"{votes[i]:.0%}" for i in chosen)
             logger.info("Learned from %d judged scenes of this task; votes for the next moves: %s", len(judged), shares)
         else:
-            logger.info("Only %d judged scene(s) of this task to learn from; spreading the moves out", len(judged))
+            logger.info(
+                "Spreading the moves out: learning takes 2 models and %d judged scenes of this task; there are %d, %d",
+                self.min_scenes,
+                len(self._model_ids),
+                len(judged),
+            )
         return chosen
 
 
@@ -169,7 +175,10 @@ def _vote(known_x: Any, known_rates: Any, pool_x: Any) -> tuple[Any, Any]:
         & (1 - worst >= ReproducibilityGate().min_failure_rate)
         & (best - worst >= DiscriminativePowerGate().min_spread)
     )
-    return useful.mean(axis=0), np.maximum(forest.feature_importances_, 0.0)  # rounding can leave -1e-17
+    importance = np.maximum(forest.feature_importances_, 0.0)  # rounding can leave -1e-17
+    if not importance.any():  # all scenes went the same way, so nothing is known to matter more than the rest
+        importance = np.ones_like(importance)
+    return useful.mean(axis=0), importance
 
 
 def _features(scene: dict, seed: dict) -> list[float]:

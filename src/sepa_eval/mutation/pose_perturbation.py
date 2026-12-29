@@ -104,8 +104,13 @@ class PosePerturbation(MutationOperator):
     def _candidates(self, moved_scenes: list[tuple[dict, dict]], **seed: str) -> list:
         return [self._make_candidate(scene_config=scene, mutation_params=move, **seed) for scene, move in moved_scenes]
 
-    def _moved_scenes(self, seed_scene_config: dict, moves: Iterable[tuple[float, float]]) -> list[tuple[dict, dict]]:
-        """``[(moved scene, {"delta_pos": ..., "delta_rot_deg": ...})]``, one for each of *moves* that found room."""
+    def _moved_scenes(
+        self, seed_scene_config: dict, moves: Iterable[tuple[float, float]], retry: bool = True
+    ) -> list[tuple[dict, dict]]:
+        """``[(moved scene, {"delta_pos": ..., "delta_rot_deg": ...})]``, one for each of *moves* that found room.
+
+        Without *retry*, a move that found no room is not tried again if it comes up again.
+        """
         if not any((split_pose_key(key) or ("", ""))[1] == "pos" for key in seed_scene_config):
             raise MutationError(
                 "the seed scene has no object positions (no `<object>_pos` keys), so there is nothing to move. "
@@ -114,7 +119,7 @@ class PosePerturbation(MutationOperator):
 
         scenes, no_room = [], set()
         for dp, dr in moves:
-            if (dp, dr) in no_room:
+            if not retry and (dp, dr) in no_room:
                 continue
             try:
                 moved = self._perturb(seed_scene_config, dp, dr)

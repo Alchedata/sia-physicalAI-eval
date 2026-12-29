@@ -90,14 +90,39 @@ def test_scenes_nobody_solves_and_scenes_that_cannot_exist_are_avoided(memory, b
     assert hits(memory) <= 0.1
 
 
-def test_the_first_moves_are_spread_out(memory):
-    def nearest(scenes):
-        spots = [c.scene_config["bowl_pos"] + c.scene_config["plate_pos"] + c.scene_config["cup_pos"] for c in scenes]
-        return min(math.dist(a, b) for i, a in enumerate(spots) for b in spots[:i])
+def _spread(scenes):
+    """Smallest distance between any two of the scenes."""
+    spots = [c.scene_config["bowl_pos"] + c.scene_config["plate_pos"] + c.scene_config["cup_pos"] for c in scenes]
+    return min(math.dist(a, b) for i, a in enumerate(spots) for b in spots[:i])
 
+
+def test_the_first_moves_are_spread_out(memory):
     args = (SEED, "pick up the bowl", "trace", "tabletop")
     directed = DirectedMoves(memory, MODELS).generate(*args)
-    assert nearest(directed) > 2 * nearest(PosePerturbation().generate(*args))
+    assert _spread(directed) > 2 * _spread(PosePerturbation().generate(*args))
+
+
+def test_tried_scenes_are_kept_away_from_even_with_stacked_objects(memory):
+    """The gap between a bowl and the plate it stands on is the same after every move, but not in every recording."""
+    limits = {"placement_limits": {"radius": {"bowl": 0.05, "plate": 0.10, "cup": 0.05}, "robot_base": [-0.5, 0.0]}}
+    recorded = {**SEED, "bowl_pos": [0.2, 0.1, 0.95], **limits}
+    again = {**recorded, "bowl_pos": [0.203, 0.101, 0.95]}
+    operator = DirectedMoves(memory, MODELS)
+    tried = [c for _ in range(3) for c in operator.generate(recorded, "pick up the bowl", "trace", "tabletop")]
+    random.seed(1)
+    unaware = operator.generate(again, "pick up the bowl", "trace", "tabletop")
+    for scene in tried:
+        memory.record_candidate_task(scene)
+    random.seed(1)
+    aware = operator.generate(again, "pick up the bowl", "trace", "tabletop")
+    assert [c.scene_config for c in aware] != [c.scene_config for c in unaware]
+
+
+@pytest.mark.parametrize("rates", [([20, 20], [20, 20]), ([0, 20], [0, 20])])
+def test_moves_stay_spread_out_while_all_scenes_go_the_same_way(memory, rates):
+    args = (SEED, "pick up the bowl", "trace", "tabletop")
+    record_judged(memory, rates=rates)
+    assert _spread(DirectedMoves(memory, MODELS).generate(*args)) > 2 * _spread(PosePerturbation().generate(*args))
 
 
 def test_scenes_waiting_in_the_same_cycle_are_kept_away_from(memory):
