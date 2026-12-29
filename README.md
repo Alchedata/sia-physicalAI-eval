@@ -462,7 +462,7 @@ pytest
 ```
 
 On 2026-12-29, on Linux with Python 3.13: **294 passed, 3 skipped** in about 30 seconds. Skipped are a placeholder for a
-live-simulator run and, without the harness, its tests. With Python 3.11 and the harness: 311 passed, 1 skipped.
+live-simulator run and, without the harness, its tests. With Python 3.11 and the harness: 312 passed, 1 skipped.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
 critics, and promotion pipeline. `tests/alphabrain/` checks the contract with AlphaBrain's policy server using fake models.
@@ -471,7 +471,11 @@ critics, and promotion pipeline. `tests/alphabrain/` checks the contract with Al
 `tests/test_harness.py` runs the connection to vla-evaluation-harness against a stand-in.
 `tests/test_harness_robocasa.py` does so for RoboCasa365.
 `tests/test_harness_real.py` and `tests/test_harness_robocasa_real.py` use the real harness and are skipped unless it is
-installed (`pip install -e ".[dev,harness]"`, 17 tests, about a minute). No test runs a simulator or a real model.
+installed (`pip install -e ".[dev,harness]"`, 18 tests, about a minute). No test runs a simulator or a real model.
+
+To try the RoboCasa365 part in RoboCasa itself, without a model or a GPU, run
+`bash docs_analysis/scripts/robocasa_check.sh` on x86-64 Linux with Docker. It downloads Ai2's image, well over 10 GB. Nobody
+has run it on a real kitchen yet.
 
 > **Known environment pitfall:** on some Anaconda installs an outdated `threadpoolctl`
 > makes scikit-learn's DBSCAN crash with `AttributeError: 'NoneType' object has no
