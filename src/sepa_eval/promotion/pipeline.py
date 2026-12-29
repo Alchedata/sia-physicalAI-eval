@@ -1,12 +1,13 @@
 """
-PromotionPipeline — orchestrates the five SEPA-Eval promotion gates.
+PromotionPipeline — orchestrates the SEPA-Eval promotion gates that judge one scene.
 
 Gate execution order:
   1. SolvabilityGate
   2. ReproducibilityGate
-  3. RedundancyGate
-  4. DiscriminativePowerGate
-  5. HumanReviewGate
+  3. DiscriminativePowerGate
+  4. HumanReviewGate
+
+RedundancyGate looks at a whole batch and needs no runs, so callers apply it before this pipeline.
 
 Each gate runs in a ThreadPoolExecutor with a configurable timeout.
 The pipeline stops early on DISCARD, ARCHIVE, or timeout (deferred).
@@ -95,7 +96,7 @@ class PromotionPipeline:
             on from there.
         **gate_kwargs:
             Passed through to every gate's ``evaluate`` call, next to
-            ``trials``.  Common key: promoted_embeddings (list[bytes]).
+            ``trials``.
 
         Returns
         -------

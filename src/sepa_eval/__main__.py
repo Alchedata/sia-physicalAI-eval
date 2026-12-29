@@ -129,11 +129,10 @@ def _run_counts(text: str) -> tuple[int, ...]:
 
 
 def _make_pipeline(memory_dir: str, gate_trials: tuple[int, ...] | None = None, run_inline: bool = False):
-    """Promotion pipeline with the five gates, optionally with other numbers of runs per model."""
+    """Promotion pipeline with its four gates, optionally with other numbers of runs per model."""
     from sepa_eval.promotion.gates import (  # type: ignore
         DiscriminativePowerGate,
         HumanReviewGate,
-        RedundancyGate,
         ReproducibilityGate,
         SolvabilityGate,
     )
@@ -144,7 +143,6 @@ def _make_pipeline(memory_dir: str, gate_trials: tuple[int, ...] | None = None, 
         gates=[
             SolvabilityGate(),
             ReproducibilityGate(),
-            RedundancyGate(),
             DiscriminativePowerGate(),
             HumanReviewGate(queue_path=os.path.join(memory_dir, "human_review_queue.jsonl")),
         ],
@@ -192,7 +190,8 @@ def cmd_demo(args) -> int:
     print(f"3. Mutate     {result.cycle.candidates_generated} new scenes from the clustered failures")
     print("4. Validate   every scene goes through the promotion gates:\n")
     for c in result.candidates:
-        print(f"   {c['status']:<9} {c['mutation']:<17} {rates(c['success_rate'], c['runs'])}")
+        result_text = rates(c["success_rate"], c["runs"]) or "not run: almost the same as an earlier scene"
+        print(f"   {c['status']:<9} {c['mutation']:<17} {result_text}")
     print(f"\n   {result.cycle.candidates_promoted} of {result.cycle.candidates_generated} promoted")
     print(f"\nReport:   {result.report_path}")
     print(f"Explore:  sepa-eval --memory-dir {out} status")
@@ -244,14 +243,10 @@ def cmd_run(args) -> int:
         logger.warning("PromotionPipeline not available; promote step will be skipped.")
 
     eval_fn, model_ids = _build_real_eval(args, memory)
-    if eval_fn is not None:
-        # RedundancyGate needs promoted_embeddings; supply an empty default so
-        # the real-eval path can reach all gates (tasks table stores no embeddings).
-        config.setdefault("gate_kwargs", {}).setdefault("promoted_embeddings", [])
-        if promotion_pipeline is not None:
-            # Main-thread gate execution: glfw offscreen rendering on macOS
-            # crashes (SIGTRAP) when envs are created/stepped from worker threads.
-            promotion_pipeline.run_inline = True
+    if eval_fn is not None and promotion_pipeline is not None:
+        # Main-thread gate execution: glfw offscreen rendering on macOS
+        # crashes (SIGTRAP) when envs are created/stepped from worker threads.
+        promotion_pipeline.run_inline = True
 
     report_generator = ReportGenerator(memory=memory)
 
@@ -297,7 +292,7 @@ def cmd_run(args) -> int:
     print(f"Steps         : {', '.join(result.steps_completed)}")
     print(
         f"Candidates    : {result.candidates_generated} generated, {result.candidates_promoted} promoted, "
-        f"{result.candidates_undecided} undecided"
+        f"{result.candidates_undecided} undecided, {result.candidates_duplicate} duplicate"
     )
     for error in result.mutation_errors:
         print(f"No candidates : {error}")
@@ -358,6 +353,8 @@ def cmd_promote(args) -> int:
     memory_dir = _resolve_memory_dir(args)
     memory = _make_memory(memory_dir)
 
+    from sepa_eval.promotion.gates import RedundancyGate
+
     # Optional real-simulator eval_fn (--real-eval / --policy).
     eval_fn, model_ids = _build_real_eval(args, memory)
 
@@ -379,55 +376,22 @@ def cmd_promote(args) -> int:
     if eval_fn is not None:
         gate_kwargs["eval_fn"] = eval_fn
         gate_kwargs["model_ids"] = model_ids
-        # tasks table stores no embeddings; empty list makes RedundancyGate pass.
-        gate_kwargs["promoted_embeddings"] = []
 
     statuses = [s.strip() for s in (getattr(args, "status", None) or "candidate").split(",") if s.strip()]
 
-    # Fetch all candidate tasks (full rows so gates can inspect fields).
-    try:
-        from sepa_eval.memory.schema import CandidateTask
-
-        placeholders = ",".join("?" for _ in statuses)
-        cur = memory._conn.execute(
-            f"""
-            SELECT task_id, benchmark, instruction, scene_config,
-                   mutation_lineage, promotion_status, created_at, promotion_evidence
-            FROM tasks WHERE promotion_status IN ({placeholders})
-            """,
-            statuses,
-        )
-        candidates = []
-        for row in cur.fetchall():
-            # mutation_lineage column stores the mutation_type string
-            candidates.append(
-                CandidateTask(
-                    task_id=row[0],
-                    parent_task_id="",
-                    benchmark=row[1] or "",
-                    instruction=row[2] or "",
-                    scene_config=json.loads(row[3]) if row[3] else {},
-                    mutation_type=row[4] or "",
-                    mutation_params={},
-                    promotion_status=row[5] or "candidate",
-                    created_at=row[6],
-                    promotion_evidence=json.loads(row[7]) if row[7] else {},
-                )
-            )
-    except Exception as exc:
-        print(f"ERROR querying candidates: {exc}", file=sys.stderr)
-        memory.close()
-        return 1
-
+    candidates = memory.get_tasks(*statuses)
     if not candidates:
         print(f"No candidates pending promotion (status filter: {', '.join(statuses)}).")
         memory.close()
         return 0
 
+    total = len(candidates)
+    redundancy = RedundancyGate(**_load_config(getattr(args, "config", None)).get("redundancy", {}))
+    candidates = redundancy.archive_duplicates(candidates, memory)
+    counts = {"archived": total - len(candidates)} if len(candidates) < total else {}
     if hasattr(eval_fn, "announce"):
         eval_fn.announce(candidates)
     print(f"Running promotion pipeline on {len(candidates)} candidate(s)...")
-    counts: dict[str, int] = {}
     for candidate in candidates:
         try:
             status, evidence = pipeline.run(

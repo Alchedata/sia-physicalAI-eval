@@ -77,7 +77,6 @@ class CandidateTask:
     mutation_params: dict         # operator-specific parameters
     promotion_status: str         # "candidate"|"promoted"|"rejected"|"archived"|"deferred"
     created_at: datetime
-    embedding: bytes | None = None  # BGE-M3 encoded instruction
     promotion_evidence: dict = field(default_factory=dict)  # gate-by-gate evidence
 
     @classmethod

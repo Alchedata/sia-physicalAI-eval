@@ -22,7 +22,11 @@ def test_demo_closes_the_loop(tmp_path):
     assert result.base_success["reactive"] > result.base_success["memorized"]
     assert set(result.failure_types) == {"grasp"}
     # The gates have to tell scenes apart, not wave everything through.
-    assert {c["status"] for c in result.candidates} == {"promoted", "rejected"}
+    statuses = [c["status"] for c in result.candidates]
+    assert "promoted" in statuses and "undecided" in statuses
+    archived = [c for c in result.candidates if c["status"] == "archived"]
+    assert len(archived) == result.cycle.candidates_duplicate > 0
+    assert not any(c["runs"] for c in archived)  # a duplicate costs nothing
     assert result.report_path.is_file()
 
 

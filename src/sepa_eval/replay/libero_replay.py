@@ -41,6 +41,8 @@ import math
 import re
 from typing import Any, Iterable, Sequence
 
+from sepa_eval.scenes import PLACEMENT_LIMITS_KEY, euler_to_quat, split_pose_key
+
 logger = logging.getLogger(__name__)
 
 #: number of leading elements in a flattened MuJoCo state before qpos (time).
@@ -48,12 +50,6 @@ MUJOCO_TIME_DIM = 1
 #: free-joint qpos layout: 3 position + 4 quaternion (w, x, y, z).
 FREE_JOINT_QPOS_DIM = 7
 
-_POSE_SUFFIXES = ("_pos", "_pose")
-_QUAT_SUFFIX = "_quat"
-_ROT_SUFFIX = "_rot"
-
-#: scene_config key holding object sizes and the robot base, for mutation operators that move objects.
-PLACEMENT_LIMITS_KEY = "placement_limits"
 #: how far (metres) an object may drift from its configured position while the scene settles.
 SETTLE_TOLERANCE = 0.01
 #: MaterialSwap output; nothing here can apply it to a compiled model yet.
@@ -75,32 +71,6 @@ def _libero_available() -> bool:
 # ---------------------------------------------------------------------------
 # Pure state-vector math (no LIBERO / MuJoCo dependency)
 # ---------------------------------------------------------------------------
-
-
-def euler_to_quat(euler: Sequence[float]) -> list[float]:
-    """Convert XYZ-order euler angles (radians) to a (w, x, y, z) quaternion."""
-    roll, pitch, yaw = float(euler[0]), float(euler[1]), float(euler[2])
-    cr, sr = math.cos(roll / 2), math.sin(roll / 2)
-    cp, sp = math.cos(pitch / 2), math.sin(pitch / 2)
-    cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
-    return [
-        cr * cp * cy + sr * sp * sy,
-        sr * cp * cy - cr * sp * sy,
-        cr * sp * cy + sr * cp * sy,
-        cr * cp * sy - sr * sp * cy,
-    ]
-
-
-def split_pose_key(key: str) -> tuple[str, str] | None:
-    """Return (object_name, kind) for a recognised pose key, else None."""
-    for suffix in _POSE_SUFFIXES:
-        if key.endswith(suffix):
-            return key[: -len(suffix)], "pos"
-    if key.endswith(_QUAT_SUFFIX):
-        return key[: -len(_QUAT_SUFFIX)], "quat"
-    if key.endswith(_ROT_SUFFIX):
-        return key[: -len(_ROT_SUFFIX)], "rot"
-    return None
 
 
 def apply_scene_config_to_init_state(

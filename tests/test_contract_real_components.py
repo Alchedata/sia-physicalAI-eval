@@ -32,7 +32,6 @@ from sepa_eval.orchestrator.evolution_loop import EvolutionLoopOrchestrator
 from sepa_eval.promotion.gates import (
     DiscriminativePowerGate,
     HumanReviewGate,
-    RedundancyGate,
     ReproducibilityGate,
     SolvabilityGate,
 )
@@ -89,7 +88,6 @@ def _build_orchestrator(memory, tmp_path) -> EvolutionLoopOrchestrator:
     gates = [
         SolvabilityGate(),
         ReproducibilityGate(),
-        RedundancyGate(),
         DiscriminativePowerGate(),
         HumanReviewGate(queue_path=str(tmp_path / "review_queue.jsonl")),
     ]

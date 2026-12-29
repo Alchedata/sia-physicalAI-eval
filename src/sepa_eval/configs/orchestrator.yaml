@@ -9,3 +9,9 @@ orchestrator:
   discriminative_power_min: 0.1
   trace_retention_days: 90
   n_trials_per_task: 5
+
+# A scene is not run if every object is within both limits of where a promoted scene, or an earlier one of the batch,
+# has it.
+redundancy:
+  max_shift: 0.02      # metres
+  max_turn_deg: 10

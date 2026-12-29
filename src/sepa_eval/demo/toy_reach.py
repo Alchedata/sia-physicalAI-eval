@@ -36,7 +36,6 @@ from sepa_eval.promotion import (
     DiscriminativePowerGate,
     HumanReviewGate,
     PromotionPipeline,
-    RedundancyGate,
     ReproducibilityGate,
     SolvabilityGate,
 )
@@ -255,14 +254,13 @@ def run_demo(output_dir: str | Path, seed: int = 0, n_trials: int = 40) -> DemoR
                 gates=[
                     SolvabilityGate(),
                     ReproducibilityGate(),
-                    RedundancyGate(),
                     DiscriminativePowerGate(),
                     HumanReviewGate(queue_path=str(out / "human_review_queue.jsonl")),
                 ],
                 run_inline=True,
             ),
             report_generator=ReportGenerator(memory=memory),
-            config={"orchestrator": {"n_trials_per_task": n_trials}, "gate_kwargs": {"promoted_embeddings": []}},
+            config={"orchestrator": {"n_trials_per_task": n_trials}},
             log_path=str(out / "evolution_loop_log.jsonl"),
             metrics_path=str(out / "sepa_eval_metrics.json"),
             critics={"safety": SafetyCritic(), "robustness": RobustnessCritic()},

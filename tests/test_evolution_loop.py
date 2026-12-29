@@ -43,6 +43,9 @@ class _FakeMemory:
     def get_saturated_tasks(self, threshold: float = 0.95) -> list[dict]:
         return []
 
+    def get_tasks(self, *statuses) -> list:
+        return []
+
     def record_candidate_task(self, candidate) -> None:
         self._candidates.append(candidate)
 

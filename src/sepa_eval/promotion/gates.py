@@ -2,20 +2,20 @@
 Promotion gates for the SEPA-Eval candidate task pipeline.
 
 Five gates in order:
-  1. SolvabilityGate         — at least one model can solve the task
-  2. ReproducibilityGate     — the failure recurs reliably
-  3. RedundancyGate          — the task is not a near-duplicate of an existing one
+  1. RedundancyGate          — the task is not a near-duplicate of an existing one (before any run, for a whole batch)
+  2. SolvabilityGate         — at least one model can solve the task
+  3. ReproducibilityGate     — the failure recurs reliably
   4. DiscriminativePowerGate — the task differentiates model quality
   5. HumanReviewGate         — async queue for human oversight (always PASS immediately)
 
-Gates 1, 2 and 4 judge the same runs (see ``sepa_eval.promotion.trials``) and answer UNDECIDED when these are too few
-to tell.  Gates 1 and 2 pass on the measured rate and reject only when the whole interval misses the threshold, so a
+Gates 2 to 4 judge the same runs (see ``sepa_eval.promotion.trials``) and answer UNDECIDED when these are too few
+to tell.  Gates 2 and 3 pass on the measured rate and reject only when the whole interval misses the threshold, so a
 scene is not thrown out over a few unlucky runs.  Gate 4 carries the error guarantee: it passes only if a gap this
 large would hardly ever appear between equally good models.
 """
 from __future__ import annotations
 
-import struct
+import math
 from dataclasses import dataclass, field
 from enum import Enum
 from itertools import combinations
@@ -23,6 +23,7 @@ from typing import Any
 
 from sepa_eval.promotion.human_review_queue import HumanReviewQueue
 from sepa_eval.promotion.trials import SceneTrials
+from sepa_eval.scenes import difference, setting
 from sepa_eval.stats import fisher_p_value, gap_interval, runs_needed, wilson_interval
 
 # ---------------------------------------------------------------------------
@@ -71,7 +72,58 @@ def _judge_threshold(counts: dict[str, tuple[int, int]], threshold: float, rejec
 
 
 # ---------------------------------------------------------------------------
-# Gate 1 — Solvability
+# Gate 1 — Redundancy
+# ---------------------------------------------------------------------------
+
+class RedundancyGate:
+    """
+    Archive a scene that hardly differs from one there already is: the same task with every object within
+    ``max_shift`` metres and ``max_turn_deg`` degrees of where the other scene has it.
+
+    This takes no runs, so it comes before the other gates and for the whole batch at once:
+    :meth:`archive_duplicates` returns the scenes that are worth running.
+    """
+
+    def __init__(self, max_shift: float = 0.02, max_turn_deg: float = 10.0) -> None:
+        self.max_shift = max_shift
+        self.max_turn_deg = max_turn_deg
+
+    def archive_duplicates(self, candidates: list[Any], memory: Any) -> list[Any]:
+        """Set duplicates of a promoted scene, or of an earlier candidate, to "archived"; return the others."""
+        own = {candidate.task_id for candidate in candidates}
+        promoted = [scene for scene in memory.get_tasks("promoted") if scene.task_id not in own]
+        new, duplicates = self.split(candidates, promoted)
+        for candidate, evidence in duplicates:
+            # Keep the evidence there is: the runs of an undecided scene, and the error budget they used, still count.
+            evidence = {**candidate.promotion_evidence, "RedundancyGate": evidence}
+            memory.update_task_promotion_status(candidate.task_id, "archived", evidence)
+        return new
+
+    def split(self, candidates: list[Any], known: list[Any]) -> tuple[list[Any], list[tuple[Any, dict]]]:
+        """``(new scenes, [(duplicate, evidence)])``, given the *known* scenes."""
+        seen: dict[str, list[Any]] = {}
+        for scene in known:
+            seen.setdefault(setting(scene), []).append(scene)
+        new, duplicates = [], []
+        for candidate in candidates:
+            comparable = seen.setdefault(setting(candidate), [])
+            evidence = next(filter(None, (self._compare(candidate, scene) for scene in comparable)), None)
+            if evidence:
+                duplicates.append((candidate, evidence))
+            else:
+                new.append(candidate)
+                comparable.append(candidate)
+        return new, duplicates
+
+    def _compare(self, candidate: Any, scene: Any) -> dict | None:
+        shift, turn = difference(candidate.scene_config, scene.scene_config)
+        if shift > self.max_shift or math.degrees(turn) > self.max_turn_deg:
+            return None
+        return {"duplicate_of": scene.task_id, "shift": shift, "turn_deg": math.degrees(turn)}
+
+
+# ---------------------------------------------------------------------------
+# Gate 2 — Solvability
 # ---------------------------------------------------------------------------
 
 class SolvabilityGate:
@@ -102,7 +154,7 @@ class SolvabilityGate:
 
 
 # ---------------------------------------------------------------------------
-# Gate 2 — Reproducibility
+# Gate 3 — Reproducibility
 # ---------------------------------------------------------------------------
 
 class ReproducibilityGate:
@@ -135,89 +187,6 @@ class ReproducibilityGate:
                 "max_failure_rate": worst,
             },
             message=messages[outcome],
-        )
-
-
-# ---------------------------------------------------------------------------
-# Gate 3 — Redundancy
-# ---------------------------------------------------------------------------
-
-class RedundancyGate:
-    """
-    Pass if the candidate's instruction embedding has cosine similarity < threshold
-    vs. every already-promoted task embedding.
-
-    Archive (soft reject) if the candidate is too similar to an existing task.
-    """
-
-    def __init__(self, similarity_threshold: float = 0.85) -> None:
-        self.similarity_threshold = similarity_threshold
-
-    def evaluate(
-        self,
-        candidate: Any,
-        promoted_embeddings: list[bytes],
-        **kwargs: Any,
-    ) -> GateResult:
-        """
-        Parameters
-        ----------
-        candidate:
-            CandidateTask with a .embedding attribute (bytes, float32 vector).
-        promoted_embeddings:
-            List of float32 embedding bytes for all promoted tasks.
-        """
-        if not promoted_embeddings:
-            return GateResult(
-                gate_name="RedundancyGate",
-                outcome=GateOutcome.PASS,
-                evidence={"max_similarity": 0.0, "n_promoted": 0},
-                message="No promoted tasks yet; no redundancy check needed.",
-            )
-
-        candidate_vec = _bytes_to_vec(candidate.embedding or b"")
-        if candidate_vec is None:
-            return GateResult(
-                gate_name="RedundancyGate",
-                outcome=GateOutcome.PASS,
-                evidence={"max_similarity": None, "n_promoted": len(promoted_embeddings)},
-                message="Candidate has no embedding; skipping redundancy check.",
-            )
-
-        max_sim = 0.0
-        most_similar_idx = -1
-        for idx, emb_bytes in enumerate(promoted_embeddings):
-            promoted_vec = _bytes_to_vec(emb_bytes)
-            if promoted_vec is None:
-                continue
-            sim = _cosine_similarity(candidate_vec, promoted_vec)
-            if sim > max_sim:
-                max_sim = sim
-                most_similar_idx = idx
-
-        if max_sim >= self.similarity_threshold:
-            return GateResult(
-                gate_name="RedundancyGate",
-                outcome=GateOutcome.ARCHIVE,
-                evidence={
-                    "max_similarity": max_sim,
-                    "most_similar_idx": most_similar_idx,
-                    "n_promoted": len(promoted_embeddings),
-                },
-                message=(
-                    f"Candidate is too similar to an existing promoted task "
-                    f"(similarity {max_sim:.3f} >= {self.similarity_threshold}). Archiving."
-                ),
-            )
-        return GateResult(
-            gate_name="RedundancyGate",
-            outcome=GateOutcome.PASS,
-            evidence={
-                "max_similarity": max_sim,
-                "most_similar_idx": most_similar_idx,
-                "n_promoted": len(promoted_embeddings),
-            },
-            message=f"Max similarity {max_sim:.3f} < threshold {self.similarity_threshold}.",
         )
 
 
@@ -326,42 +295,3 @@ class HumanReviewGate:
             evidence={"queued": True, "task_id": getattr(candidate, "task_id", None)},
             message="Candidate queued for async human review.",
         )
-
-
-# ---------------------------------------------------------------------------
-# Vector math helpers
-# ---------------------------------------------------------------------------
-
-def _bytes_to_vec(data: bytes) -> list[float] | None:
-    """Decode a bytes blob as a packed float32 vector."""
-    if not data:
-        return None
-    n_floats = len(data) // 4
-    if n_floats == 0:
-        return None
-    try:
-        return list(struct.unpack_from(f"{n_floats}f", data))
-    except struct.error:
-        return None
-
-
-def _dot(a: list[float], b: list[float]) -> float:
-    """Dot product of two equal-length lists."""
-    return sum(x * y for x, y in zip(a, b, strict=False))
-
-
-def _norm(v: list[float]) -> float:
-    """L2 norm."""
-    import math
-    return math.sqrt(sum(x * x for x in v))
-
-
-def _cosine_similarity(a: list[float], b: list[float]) -> float:
-    """Cosine similarity in [0, 1]; returns 0.0 for zero vectors."""
-    na = _norm(a)
-    nb = _norm(b)
-    if na == 0.0 or nb == 0.0:
-        return 0.0
-    # Clamp to handle floating-point rounding past ±1.
-    sim = _dot(a, b) / (na * nb)
-    return max(0.0, min(1.0, sim))
