@@ -8,7 +8,7 @@ import sys
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from sepa_eval.harness.config import ROBOCASA, ROBOCASA_SUITES, START_STATES, is_robocasa, scenes_config
+from sepa_eval.harness.config import DEFAULT_SUITE, ROBOCASA, ROBOCASA_SUITES, START_STATES, is_robocasa, scenes_config
 from sepa_eval.harness.results import read_aggregate, record
 from sepa_eval.harness.runner import HarnessEvalFn
 from sepa_eval.replay import unsupported_changes
@@ -18,8 +18,9 @@ def add_run_options(p: argparse.ArgumentParser) -> None:
     group = p.add_argument_group("options for --real-eval harness")
     group.add_argument(
         "--suite",
-        default="libero_spatial",
-        help=f"Tasks to start from: a LIBERO suite, or {', '.join(ROBOCASA_SUITES)} (default: libero_spatial).",
+        default=DEFAULT_SUITE,
+        help=f"Tasks to start from: {', '.join(ROBOCASA_SUITES)}, or a LIBERO suite such as libero_spatial "
+        f"(default: {DEFAULT_SUITE}).",
     )
     group.add_argument(
         "--harness-config",

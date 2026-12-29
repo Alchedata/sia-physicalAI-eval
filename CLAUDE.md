@@ -43,6 +43,9 @@ src/sepa_eval/
   configs/        # mutation.yaml, eval defaults
 ```
 
+RoboCasa365 is the main benchmark (default of `--real-eval harness`); LIBERO stays supported. All RoboCasa365 code has only
+run against `tests/fake_robocasa.py`, never in RoboCasa. Say so wherever results or features are described.
+
 Current implementation status:
 - Core memory, hooks, mining, mutation, promotion, reporting, exporter, and registry modules are implemented.
 - The CLI entry point lives in `src/sepa_eval/__main__.py`.
@@ -50,6 +53,7 @@ Current implementation status:
 
 Key invariants:
 - All benchmarks implement `BenchmarkAdapter` (4 methods: `reset`, `step`, `get_task_id`, `get_scene_config`). New benchmarks = one new file implementing this protocol.
+- A RoboCasa365 scene is a seed plus object poses. It loads only if the seed still builds the recorded kitchen, so scenes belong to one RoboCasa version and its assets.
 - Trace writes use `.tmp`→rename pattern; `EvalMemory.fsck()` cleans orphans.
 - SQLite must be opened with `PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000`.
 - Promotion gates run async via `ThreadPoolExecutor`; timeouts defer (don't fail) the candidate.

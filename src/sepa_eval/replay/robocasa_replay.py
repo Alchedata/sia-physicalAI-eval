@@ -96,7 +96,8 @@ def reset_kitchen(env: Any, seed: int, scene_config: dict | None = None, trial: 
 def capture_kitchen(env: Any, task: str, seed: int, split: str = "pretrain") -> dict:
     """The scene *env* is in, right after a reset with *seed*, as a scene config that :func:`reset_kitchen` can load.
 
-    Holds ``<object>_pos`` and ``<object>_quat`` (w, x, y, z) for every object, their sizes, and the kitchen.
+    Holds ``<object>_pos`` and ``<object>_quat`` (w, x, y, z) for every object, their sizes, and the kitchen.  The sizes
+    are what keeps moved objects apart (see ``PosePerturbation``).
     """
     kitchen = find_kitchen(env)
     objects = kitchen.object_placements
@@ -106,7 +107,9 @@ def capture_kitchen(env: Any, task: str, seed: int, split: str = "pretrain") -> 
         if parsed is None or parsed[0] in objects:  # furniture may have loose parts, which are not ours to place
             config[key] = value
     if radius := config.get(PLACEMENT_LIMITS_KEY, {}).get("radius"):
-        config[PLACEMENT_LIMITS_KEY]["radius"] = {name: r for name, r in radius.items() if name in objects}
+        # Without LIBERO's limit on the distance to the robot's base: this robot drives, and starts somewhere else in
+        # every run.  Whether a scene can be solved is for the runs to show.
+        config[PLACEMENT_LIMITS_KEY] = {"radius": {name: r for name, r in radius.items() if name in objects}}
     config[KITCHEN_KEY] = {"task": task, "split": split, "seed": int(seed), **describe_kitchen(kitchen)}
     return config
 

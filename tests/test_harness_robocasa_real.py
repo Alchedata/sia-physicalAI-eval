@@ -34,7 +34,7 @@ def make_eval_fn(servers, tmp_path, monkeypatch):
 
     def make(memory=None, **options):
         options = {"work_dir": tmp_path / "harness", "docker": False, "command": (VLA_EVAL,), **options}
-        return HarnessEvalFn(servers, suite="robocasa365_pick_place", memory=memory, **options)
+        return HarnessEvalFn(servers, memory=memory, **options)
 
     return make
 

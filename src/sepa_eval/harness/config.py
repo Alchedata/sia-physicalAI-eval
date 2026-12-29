@@ -61,6 +61,8 @@ TASK_ID_KEY = "libero_task_id"
 #: Episode metric with the instruction the model was given, where it differs from episode to episode.
 INSTRUCTION_KEY = "sepa_instruction"
 
+DEFAULT_SUITE = f"{ROBOCASA}_pick_place"
+
 _CONTAINER_PATH = "/opt/sepa_eval"
 
 

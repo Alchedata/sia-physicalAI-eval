@@ -213,7 +213,6 @@ def test_results_of_the_harness_own_benchmark_can_be_read(tmp_path):
 def test_whole_loop_then_scenes_out_and_results_back_in(tmp_path, vla_eval_on_path, capsys):  # noqa: F811
     store = tmp_path / "mem"
     options = ["--models", "strong=ws://strong,lost=ws://lost", "--harness-no-docker", "--gate-trials", "20"]
-    options += ["--suite", "robocasa365_pick_place"]
     assert main(["--memory-dir", str(store), "run", "--real-eval", "harness", *options]) == 0
     printed = capsys.readouterr().out
     assert " promoted" in printed and " 0 promoted" not in printed

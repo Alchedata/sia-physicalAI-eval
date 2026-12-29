@@ -74,7 +74,7 @@ def make_eval_fn(servers, tmp_path, monkeypatch):
 
     def make(memory=None, **options):
         options = {"work_dir": tmp_path / "harness", "docker": False, "command": (VLA_EVAL,), **options}
-        return HarnessEvalFn(servers, memory=memory, **options)
+        return HarnessEvalFn(servers, suite="libero_spatial", memory=memory, **options)
 
     return make
 
@@ -146,7 +146,7 @@ def test_server_that_goes_away_leaves_no_half_result(make_eval_fn, tmp_path):
 def test_whole_loop_then_scenes_out_and_results_back_in(servers, tmp_path, cli, capsys):
     store = str(tmp_path / "mem")
     options = ["--models", f"strong={servers['strong']},lost={servers['lost']}", "--harness-no-docker"]
-    options += ["--harness-shards", "4", "--gate-trials", "20"]
+    options += ["--harness-shards", "4", "--gate-trials", "20", "--suite", "libero_spatial"]
     config = tmp_path / "config.yaml"
     config.write_text("orchestrator: {max_candidates_per_cycle: 3}")
     assert main(["--memory-dir", store, "run", "--config", str(config), "--real-eval", "harness", *options]) == 0
