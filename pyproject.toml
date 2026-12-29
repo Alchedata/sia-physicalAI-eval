@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE", "AlphaBrain/LICENSE"]
 authors = [{ name = "Alchedata AI, Inc." }]
-keywords = ["robotics", "evaluation", "benchmark", "vision-language-action", "VLA", "LIBERO"]
+keywords = ["robotics", "evaluation", "benchmark", "vision-language-action", "VLA", "RoboCasa365", "LIBERO"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",

@@ -3,6 +3,7 @@
 Runs on tests/fake_robocasa.py, not in RoboCasa.
 """
 
+import itertools
 import json
 import math
 
@@ -57,7 +58,7 @@ def test_scene_holds_the_kitchen_and_every_object(env, scene):
     assert set(kitchen["objects"]) == names
     assert all(path.startswith("lightwheel/") for path in kitchen["objects"].values())
     assert set(scene[PLACEMENT_LIMITS_KEY]["radius"]) == names
-    assert scene[PLACEMENT_LIMITS_KEY]["robot_base"] == find_kitchen(env).robot_xy.tolist()
+    assert "robot_base" not in scene[PLACEMENT_LIMITS_KEY]  # the robot drives, so its start is no limit
     assert json.loads(json.dumps(scene)) == scene
 
 
@@ -173,6 +174,16 @@ def test_recorded_failure_becomes_moved_scenes_that_load(env, tmp_path):
         now = capture_kitchen(env, TASK, SEED)
         assert difference(now, candidate.scene_config) == pytest.approx((0.0, 0.0), abs=1e-6)
         assert math.dist(now["obj_pos"], stored["obj_pos"]) > 0
+
+
+def test_objects_stay_apart_but_may_leave_the_reach_of_a_parked_robot(env, scene):
+    base = find_kitchen(env).robot_xy
+    beyond = 0
+    for candidate in PosePerturbation(delta_pos=[0.5], delta_rot_deg=[0.0] * 30).generate(scene, "Pick ...", "t1"):
+        after = [candidate.scene_config[f"{name}_pos"] for name in ("obj", "distr_counter", "distr_drawer")]
+        assert min(math.dist(a[:2], b[:2]) for a, b in itertools.combinations(after, 2)) >= 2 * fake.RADIUS - 1e-9
+        beyond += math.dist(after[0][:2], base) > max(0.8, math.dist(scene["obj_pos"][:2], base))
+    assert beyond
 
 
 def test_episode_ends_on_success(env, tmp_path):

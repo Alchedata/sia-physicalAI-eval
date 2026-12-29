@@ -46,7 +46,7 @@ def memory(tmp_path):
 def make_eval_fn(tmp_path):
     def make(memory=None, **options):
         options = {"work_dir": tmp_path / "harness", "docker": False, "command": COMMAND, **options}
-        return HarnessEvalFn(SERVERS, memory=memory, **options)
+        return HarnessEvalFn(SERVERS, suite="libero_spatial", memory=memory, **options)
 
     return make
 
@@ -314,6 +314,7 @@ def test_undecided_scene_goes_on_with_the_next_start_state(tmp_path, vla_eval_on
 def test_run_mines_and_mutates_what_the_harness_recorded(tmp_path, vla_eval_on_path, capsys):
     store = str(tmp_path / "mem")
     options = ["--models", "strong=ws://strong,lost=ws://lost", "--harness-no-docker", "--gate-trials", "20"]
+    options += ["--suite", "libero_spatial"]
     assert main(["--memory-dir", store, "run", "--real-eval", "harness", *options]) == 0
     printed = capsys.readouterr().out
     # nine moved scenes; distractor and material scenes cannot be loaded and are deferred

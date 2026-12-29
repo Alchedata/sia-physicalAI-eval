@@ -14,7 +14,7 @@ from typing import Any, Sequence
 
 import yaml
 
-from sepa_eval.harness.config import benchmark_entry, eval_config, is_robocasa, scene_entries
+from sepa_eval.harness.config import DEFAULT_SUITE, benchmark_entry, eval_config, is_robocasa, scene_entries
 from sepa_eval.harness.results import HarnessEpisode, read_aggregate, record
 from sepa_eval.replay import InvalidSceneError, ReplayError, unsupported_changes
 
@@ -109,7 +109,7 @@ class HarnessEvalFn:
         See :func:`run_harness`: work_dir, base_config, shards, docker, command.
     """
 
-    def __init__(self, servers: dict[str, str], suite: str = "libero_spatial", memory=None, **run_options: Any) -> None:
+    def __init__(self, servers: dict[str, str], suite: str = DEFAULT_SUITE, memory=None, **run_options: Any) -> None:
         #: Runs made by another backend must not be added up with these (see sepa_eval.promotion.trials).
         self.settings = {"backend": "vla-evaluation-harness"}
         self._servers = servers
