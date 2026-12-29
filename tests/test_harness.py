@@ -21,7 +21,7 @@ from sepa_eval.memory.eval_memory import EvalMemory
 from sepa_eval.memory.schema import CandidateTask
 from sepa_eval.mutation.pose_perturbation import PosePerturbation
 from sepa_eval.replay import InvalidSceneError, ReplayError, capture_scene_config
-from tests.fake_libero import FakeLiberoEnv
+from tests.fake_libero import resting_env
 
 COMMAND = (sys.executable, str(Path(fake.__file__)))
 SERVERS = {"strong": "ws://strong:8000", "weak": "ws://weak:8000"}
@@ -30,7 +30,7 @@ BOWL, COOKIES = fake.TASKS
 
 def make_scene(bowl_xy=(0.2, -0.05), instruction=BOWL, **extra) -> CandidateTask:
     """The usual scene with the bowl somewhere else."""
-    config = {**capture_scene_config(FakeLiberoEnv()), "libero_task_id": 0, **extra}
+    config = {**capture_scene_config(resting_env()), "libero_task_id": 0, **extra}
     config["akita_black_bowl_1_pos"] = [*bowl_xy, config["akita_black_bowl_1_pos"][2]]
     return CandidateTask.new("seed", "libero_spatial", instruction, config, "PosePerturbation", {})
 

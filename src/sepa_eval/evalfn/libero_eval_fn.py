@@ -33,7 +33,7 @@ import os
 from typing import Any, Callable, Sequence
 
 from sepa_eval.replay import ReplayError, check_scene_settled, replay_scene_config
-from sepa_eval.replay.libero_replay import _libero_available
+from sepa_eval.replay.libero_replay import IDLE_ACTION, SETTLE_STEPS, _libero_available
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +47,6 @@ LIBERO_MAX_STEPS = {
     "libero_10": 520,
     "libero_90": 400,
 }
-DEFAULT_SETTLE_STEPS = 5
-_NOOP_ACTION = [0.0] * 6 + [-1.0]
 
 
 # ---------------------------------------------------------------------------
@@ -121,7 +119,7 @@ def make_libero_eval_fn(
     policy_fn: Callable[[dict, str, str], Any],
     *,
     max_steps: int | None = None,
-    settle_steps: int = DEFAULT_SETTLE_STEPS,
+    settle_steps: int = SETTLE_STEPS,
     camera_size: int = 256,
     env_seed: int = 0,
     default_benchmark: str = "libero_spatial",
@@ -181,7 +179,7 @@ def make_libero_eval_fn(
             if replay_obs is not None:
                 obs = replay_obs
         for _ in range(settle_steps):
-            obs = _step(env, list(_NOOP_ACTION))[0] or obs
+            obs = _step(env, list(IDLE_ACTION))[0] or obs
         if scene_config:
             check_scene_settled(env, scene_config)
         if not isinstance(obs, dict):
