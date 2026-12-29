@@ -47,14 +47,15 @@ def find_kitchen(env: Any) -> Any:
     raise ReplayError("This is not a RoboCasa kitchen env: nothing in it has `object_placements`.")
 
 
-def reset_kitchen(env: Any, seed: int, scene_config: dict | None = None, trial: int = 0) -> Any:
+def reset_kitchen(env: Any, seed: int, scene_config: dict | None = None, trial: int = 0, check: bool = True) -> Any:
     """Reset RoboCasa's Gymnasium env to the kitchen of *seed* and return the first observation.
 
     With a *scene_config*, that scene's kitchen is built instead (*seed* is ignored) and its objects stand where the
     config puts them.  *trial* then selects the robot's start position.
 
     Raises ``InvalidSceneError`` if the objects do not stay there, and ``ReplayError`` if the scene cannot be loaded, for
-    example because this version of RoboCasa builds another kitchen from the seed.
+    example because this version of RoboCasa builds another kitchen from the seed.  With *check* off, the first is left
+    to the caller, who then still gets the observation.
     """
     if scene_config is None:
         return env.reset(seed=seed)[0]
@@ -87,7 +88,8 @@ def reset_kitchen(env: Any, seed: int, scene_config: dict | None = None, trial: 
         delattr(kitchen, _LAST_STEP_BEFORE_PLACING)  # uncovers the class's own method again
     if not placed:
         raise ReplayError("RoboCasa no longer places objects the way this module expects; scene not loaded.")
-    check_scene_settled(kitchen, scene_config)
+    if check:
+        check_scene_settled(kitchen, scene_config)
     return obs
 
 

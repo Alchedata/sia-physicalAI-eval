@@ -246,7 +246,7 @@ def test_incomplete_or_foreign_results_are_refused(tmp_path):
     with pytest.raises(ValueError, match="not an aggregate result"):
         read_aggregate(path)
     path.write_text(json.dumps({**body, "tasks": [{"task": "t", "episodes": [{"episode_id": 0, "metrics": {}}]}]}))
-    with pytest.raises(ValueError, match="only LIBERO"):
+    with pytest.raises(ValueError, match="LIBERO and RoboCasa365 can be read"):
         read_aggregate(path)
 
 

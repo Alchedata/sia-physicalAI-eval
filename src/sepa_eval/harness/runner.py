@@ -1,5 +1,5 @@
 """
-runner.py — run policies on LIBERO through vla-evaluation-harness, as an ``eval_fn`` for SEPA-Eval.
+runner.py — run policies on LIBERO or RoboCasa365 through vla-evaluation-harness, as an ``eval_fn`` for SEPA-Eval.
 
 One model server per model has to be up (``vla-eval serve``); this module starts the simulator side.
 """
@@ -14,7 +14,7 @@ from typing import Any, Sequence
 
 import yaml
 
-from sepa_eval.harness.config import benchmark_entry, eval_config, scene_entry
+from sepa_eval.harness.config import benchmark_entry, eval_config, is_robocasa, scene_entries
 from sepa_eval.harness.results import HarnessEpisode, read_aggregate, record
 from sepa_eval.replay import InvalidSceneError, ReplayError, unsupported_changes
 
@@ -104,7 +104,7 @@ class HarnessEvalFn:
     servers:
         ``{model_id: "ws://host:port"}``.
     suite:
-        LIBERO suite for calls without a candidate.
+        LIBERO suite, or one of ``config.ROBOCASA_SUITES``, for calls without a candidate.
     **run_options:
         See :func:`run_harness`: work_dir, base_config, shards, docker, command.
     """
@@ -160,12 +160,11 @@ class HarnessEvalFn:
         """Run *trials* of the candidate, and of the announced scenes this model has not seen; return what went wrong."""
         batch = {candidate.task_id: candidate}
         for scene in self._announced:
+            if is_robocasa(scene.benchmark) != is_robocasa(candidate.benchmark):
+                continue  # needs another container
             if (scene.task_id, model_id) not in self._runs and scene.task_id not in self._invalid:
                 batch.setdefault(scene.task_id, scene)
-        suites: dict[str, list[dict]] = {}
-        for scene in batch.values():
-            suites.setdefault(scene.benchmark, []).append(scene_entry(scene))
-        entries = [benchmark_entry(s, len(trials), trials.start, scenes) for s, scenes in suites.items()]
+        entries = scene_entries(batch.values(), len(trials), trials.start)
 
         by_scene: dict[str, list[HarnessEpisode]] = {scene_id: [] for scene_id in batch}
         try:

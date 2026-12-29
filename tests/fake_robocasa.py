@@ -122,8 +122,21 @@ class FakeKitchen:
         self.sim.data.geom_xpos = np.array(positions)
 
 
+def seen_at(image) -> np.ndarray:
+    """Where the object is, read from a camera image."""
+    return np.asarray(image)[0, 0, :2] / 255 * [1.6, -0.6]
+
+
+def in_usual_place(xy) -> bool:
+    """Whether the kitchen itself might have put the object there."""
+    return abs(xy[0] - 0.4) < 0.11 and abs(xy[1] + 0.3) < 0.11
+
+
 class FakeRoboCasaGymEnv:
-    """RoboCasa's Gymnasium env.  An action above 0 solves the task."""
+    """RoboCasa's Gymnasium env.  Moving the gripper forward solves the task.
+
+    The camera image is one color, which says where the object is, and small, whatever size is asked for.
+    """
 
     def __init__(self, **options):
         self.env = FakeKitchen(**options)
@@ -132,10 +145,20 @@ class FakeRoboCasaGymEnv:
         return getattr(self.env, name)
 
     def _obs(self):
+        x, y, _ = self.env.position("obj")
+        color = np.clip([255 * x / 1.6, 255 * y / -0.6, 0], 0, 255).round().astype(np.uint8)
+        image = np.tile(color, (8, 8, 1))
+        food = self.env.object_cfgs[0]["info"]["mjcf_path"].split("/")[-3]
         return {
-            "state.base_position": self.env.robot_xy.copy(),
-            "video.robot0_agentview_left": self.env.position("obj").copy(),
-            "annotation.human.task_description": "Pick the food from the counter and place it in the cabinet.",
+            "video.robot0_agentview_left": image,
+            "video.robot0_agentview_right": image,
+            "video.robot0_eye_in_hand": image,
+            "state.end_effector_position_relative": np.zeros(3),
+            "state.end_effector_rotation_relative": np.array([0.0, 0.0, 0.0, 1.0]),
+            "state.gripper_qpos": np.zeros(2),
+            "state.base_position": np.array([*self.env.robot_xy, 0.7]),
+            "state.base_rotation": np.array([0.0, 0.0, 0.0, 1.0]),
+            "annotation.human.task_description": f"Pick the {food} from the counter and place it in the cabinet.",
         }
 
     def reset(self, seed=None):
@@ -146,7 +169,7 @@ class FakeRoboCasaGymEnv:
 
     def step(self, action):
         self.env.physics()
-        solved = bool(np.ravel(action)[0] > 0)
+        solved = bool(np.ravel(action["action.end_effector_position"])[0] > 0)
         return self._obs(), float(solved), False, False, {"success": solved}
 
 
@@ -159,6 +182,9 @@ class GymWrapper:
     @property
     def unwrapped(self):
         return self.env
+
+    def close(self):
+        pass
 
     def reset(self, **kwargs):
         return self.env.reset(**kwargs)
