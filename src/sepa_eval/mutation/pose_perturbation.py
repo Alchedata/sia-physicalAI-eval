@@ -15,7 +15,7 @@ from itertools import combinations
 from typing import Any
 
 from sepa_eval.mutation.base_operator import MutationError, MutationOperator
-from sepa_eval.replay.libero_replay import PLACEMENT_LIMITS_KEY, split_pose_key
+from sepa_eval.scenes import PLACEMENT_LIMITS_KEY, split_pose_key
 
 logger = logging.getLogger(__name__)
 

@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from sepa_eval.promotion.gates import RedundancyGate
+
 logger = logging.getLogger(__name__)
 
 
@@ -40,6 +42,7 @@ class EvolutionCycleResult:
     steps_completed: list[str] = field(default_factory=list)
     candidates_generated: int = 0
     candidates_promoted: int = 0
+    candidates_duplicate: int = 0  # as good as identical to another scene, so not run
     candidates_undecided: int = 0  # need more runs: `sepa-eval promote --status undecided`
     tasks_saturated: int = 0
     error: str | None = None
@@ -226,11 +229,14 @@ class EvolutionLoopOrchestrator:
                 if model_ids is not None:
                     gate_kwargs["model_ids"] = model_ids
                 gate_kwargs.update(self._config.get("gate_kwargs", {}))
-                gate_kwargs["n_scenes"] = len(all_candidates)
+                redundancy = RedundancyGate(**self._config.get("redundancy", {}))
+                new_candidates = redundancy.archive_duplicates(all_candidates, self._memory)
+                result.candidates_duplicate = len(all_candidates) - len(new_candidates)
+                gate_kwargs["n_scenes"] = len(new_candidates)
                 if hasattr(eval_fn, "announce"):
-                    eval_fn.announce(all_candidates)
+                    eval_fn.announce(new_candidates)
 
-                for candidate in all_candidates:
+                for candidate in new_candidates:
                     task_id = getattr(candidate, "task_id", "?")
                     try:
                         status, evidence = self._promotion_pipeline.run(candidate, **gate_kwargs)
@@ -256,6 +262,7 @@ class EvolutionLoopOrchestrator:
                 "completed",
                 candidates_promoted=promoted_count,
                 candidates_undecided=undecided_count,
+                candidates_duplicate=result.candidates_duplicate,
             )
             result.steps_completed.append("validate_promote")
 

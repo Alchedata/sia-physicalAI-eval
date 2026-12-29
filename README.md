@@ -66,7 +66,7 @@ The closed-loop pipeline runs six stages on every evolution cycle:
 1. **Evaluate** — run your policies through an `eval_fn` you provide (one for LIBERO is included); record structured rollout traces
 2. **Diagnose** — classify failures by type and cluster traces with DBSCAN to extract reproducible failure seeds
 3. **Generate** — apply mutation operators to failure seeds to produce harder task candidates
-4. **Validate** — roll candidates out through the promotion gates (solvable, reproducible, not redundant, discriminative), with more runs where the first ones do not settle it; defer on timeout rather than hard-fail. Critics score the failed traces
+4. **Validate** — set near-duplicates aside, then roll candidates out through the promotion gates (solvable, reproducible, discriminative), with more runs where the first ones do not settle it; defer on timeout rather than hard-fail. Critics score the failed traces
 5. **Promote** — admit candidates that clear all gates into the live benchmark distribution; log evidence per task
 6. **Report** — surface capability frontiers, saturation signals, and model comparison across evolved benchmark slices
 
@@ -88,6 +88,7 @@ src/sepa_eval/
   exporter/       Hard-case dataset export (jsonl + LeRobot parquet)
   registry/       models.yaml-backed model registry + DB sync
   reporting/      Markdown report generation, task-model heatmaps
+  scenes.py       How a scene names object poses, and how much two scenes differ
   stats.py        Intervals and tests on success counts
   configs/        mutation.yaml, orchestrator defaults, model configs
 ```
@@ -153,23 +154,23 @@ Brackets hold the 95% interval of a success rate.
 
    promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  15% [5%, 36%]
    promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  25% [11%, 47%]
-   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  10% [3%, 30%]
-   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  10% [3%, 30%]
-   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  15% [5%, 36%]
-   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  10% [3%, 30%]
-   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized  30% [15%, 52%]
+   archived  PosePerturbation  not run: almost the same as an earlier scene
    promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized   0% [0%, 16%]
-   rejected  PosePerturbation  reactive  20% [8%, 42%]     memorized   0% [0%, 16%]
-   promoted  DistractorAdd     reactive 100% [84%, 100%]   memorized  25% [11%, 47%]
-   promoted  DistractorAdd     reactive 100% [84%, 100%]   memorized  20% [8%, 42%]
-   promoted  DistractorAdd     reactive 100% [84%, 100%]   memorized  25% [11%, 47%]
+   archived  PosePerturbation  not run: almost the same as an earlier scene
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized   5% [1%, 24%]
+   undecided PosePerturbation  reactive 100% [93%, 100%]   memorized  50% [37%, 63%]
+   promoted  PosePerturbation  reactive 100% [84%, 100%]   memorized   0% [0%, 16%]
+   promoted  PosePerturbation  reactive  65% [43%, 82%]    memorized   0% [0%, 16%]
+   promoted  DistractorAdd     reactive 100% [84%, 100%]   memorized  30% [15%, 52%]
+   promoted  DistractorAdd     reactive 100% [84%, 100%]   memorized  30% [15%, 52%]
+   promoted  DistractorAdd     reactive 100% [84%, 100%]   memorized  30% [15%, 52%]
 
-   11 of 12 promoted
+   9 of 12 promoted
 ```
 
 Both policies look at the same base task, where `memorized` still passes about half the time. The loop finds its failures,
-builds new scenes from them, and keeps the ones that expose it. It drops scenes that not even `reactive` can solve, and
-would drop scenes that fail too rarely to be a reliable signal.
+builds new scenes from them, and keeps the ones that expose it. It does not spend runs on a scene that is almost the
+same as an earlier one, leaves a close call undecided, and drops scenes that not even `reactive` can solve.
 
 Results land in `sepa_demo/run-1/`. The other commands work on that directory too:
 
@@ -199,12 +200,15 @@ For LIBERO, `sepa-eval run --real-eval libero --policy <spec>` wires up the incl
 A success rate from 20 runs is a rough estimate: 10 of 20 fits any true rate from about 30% to 70%. So the gates look at
 intervals, not only at the measured numbers.
 
-1. Every model gets 20 runs on the scene. All gates judge these same runs.
-2. **Solvable** and **reproducible** pass if some model succeeds in at least 50% of its runs and some model fails in at
+1. **Not redundant**: a scene is archived without a single run if every object is within 2 cm and 10° of where a promoted
+   scene of the same task has it, or an earlier scene of the batch. Set `redundancy: {max_shift: 0.02, max_turn_deg: 10}`
+   in the file passed with `--config` to change that.
+2. Every model gets 20 runs on the scene. The other gates all judge these same runs.
+3. **Solvable** and **reproducible** pass if some model succeeds in at least 50% of its runs and some model fails in at
    least 60%. They reject only if the whole interval misses the threshold.
-3. **Discriminative** passes if two models are at least 20 points apart *and* Fisher's exact test says a gap that large is
+4. **Discriminative** passes if two models are at least 20 points apart *and* Fisher's exact test says a gap that large is
    unlikely between equal models. It rejects if no gap of 20 points is plausible.
-4. If a gate cannot tell, every model is topped up to 50 runs and all gates judge again. After that the scene is
+5. If a gate cannot tell, every model is topped up to 50 runs and all gates judge again. After that the scene is
    `undecided`. `sepa-eval promote --status undecided --gate-trials 100` goes on from the 50 runs it has.
 
 The chance of accepting even one scene on which all models are equally good is at most 5% **for a whole batch**, however
@@ -361,7 +365,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-28, on Linux with Python 3.11 and 3.13: **226 passed, 2 skipped** in about 25 seconds. Skipped are a
+On 2026-12-29, on Linux with Python 3.11 and 3.13: **245 passed, 2 skipped** in about 25 seconds. Skipped are a
 placeholder for a live-simulator run and, without the harness, its tests.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
@@ -388,6 +392,7 @@ fixed since, all 15 ran the original scene. The run says nothing about any model
 Known gaps before a real result:
 
 - recording, moving, and settling objects has been tested on a stand-in, not yet in LIBERO itself
+- two scenes with the same objects count as different as soon as one object moved more than 2 cm, whether it matters or not
 - objects are moved without regard to the instruction: "the bowl next to the plate" may end up elsewhere
 - `sepa-eval run` does not label failure types by itself; call `FailureClassifier` when you record a trace, as the demo does
 - the classifier's `out_of_reach` rule counts the gripper command, so LIBERO's ±1 gripper actions always trigger it

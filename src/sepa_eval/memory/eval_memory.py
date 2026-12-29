@@ -482,6 +482,31 @@ class EvalMemory:
             )
             self._conn.commit()
 
+    def get_tasks(self, *statuses: str) -> list[CandidateTask]:
+        """Return the candidate tasks with one of the promotion *statuses*, oldest first.
+
+        ``parent_task_id`` and ``mutation_params`` are not stored and come back empty.
+        """
+        marks = ",".join("?" * len(statuses))
+        rows = self.query(
+            f"SELECT * FROM tasks WHERE promotion_status IN ({marks}) ORDER BY created_at, rowid", statuses
+        )
+        return [
+            CandidateTask(
+                task_id=row["task_id"],
+                parent_task_id="",
+                benchmark=row["benchmark"] or "",
+                instruction=row["instruction"] or "",
+                scene_config=json.loads(row["scene_config"] or "{}"),
+                mutation_type=row["mutation_lineage"] or "",
+                mutation_params={},
+                promotion_status=row["promotion_status"],
+                created_at=datetime.fromisoformat(row["created_at"]),
+                promotion_evidence=json.loads(row["promotion_evidence"] or "{}"),
+            )
+            for row in rows
+        ]
+
     def update_task_promotion_status(
         self,
         task_id: str,

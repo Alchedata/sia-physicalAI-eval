@@ -19,7 +19,6 @@ from sepa_eval.promotion.gates import (
     GateOutcome,
     GateResult,
     HumanReviewGate,
-    RedundancyGate,
     ReproducibilityGate,
     SolvabilityGate,
 )
@@ -36,7 +35,6 @@ def _make_candidate(task_id: str = "task_test_001") -> MagicMock:
     candidate.task_id = task_id
     candidate.instruction = "Pick the blue mug from the shelf"
     candidate.mutation_type = "PosePerturbation"
-    candidate.embedding = None  # no embedding → RedundancyGate skips similarity
     return candidate
 
 
@@ -58,7 +56,6 @@ def _pipeline(tmp_path, **kwargs) -> PromotionPipeline:
     gates = [
         SolvabilityGate(),
         ReproducibilityGate(),
-        RedundancyGate(),
         DiscriminativePowerGate(),
         HumanReviewGate(queue_path=str(tmp_path / "review_queue.jsonl")),
     ]
@@ -70,13 +67,12 @@ def _pipeline(tmp_path, **kwargs) -> PromotionPipeline:
 # ---------------------------------------------------------------------------
 
 def test_promotion_gates_mock(tmp_path):
-    """A clear gap passes all five gates on the first 20 runs per model, which all gates share."""
+    """A clear gap passes all gates on the first 20 runs per model, which all gates share."""
     calls = []
     status, evidence = _pipeline(tmp_path).run(
         _make_candidate(),
         eval_fn=_eval_fn_with({"good": 0.95, "bad": 0.1}, calls),
         model_ids=["good", "bad"],
-        promoted_embeddings=[],
     )
 
     assert status == "promoted", evidence
@@ -84,7 +80,6 @@ def test_promotion_gates_mock(tmp_path):
     assert list(evidence) == [
         "SolvabilityGate",
         "ReproducibilityGate",
-        "RedundancyGate",
         "DiscriminativePowerGate",
         "HumanReviewGate",
         "runs",
@@ -145,7 +140,7 @@ def test_a_gap_that_could_be_chance_is_undecided_and_says_what_it_needs(tmp_path
     """12 of 20 against 8 of 20 is a gap of 0.2, but even the same rates over 50 runs can be chance."""
     calls = []
     status, evidence = _pipeline(tmp_path).run(
-        _make_candidate(), eval_fn=_eval_fn_with({"a": 0.6, "b": 0.4}, calls), model_ids=BOTH, promoted_embeddings=[]
+        _make_candidate(), eval_fn=_eval_fn_with({"a": 0.6, "b": 0.4}, calls), model_ids=BOTH
     )
     assert status == "undecided"
     assert calls == [("a", 0, 20), ("b", 0, 20), ("a", 20, 30), ("b", 20, 30)]
@@ -159,7 +154,7 @@ def test_a_gap_that_could_be_chance_is_undecided_and_says_what_it_needs(tmp_path
 def test_an_undecided_scene_goes_on_from_the_runs_it_has(tmp_path):
     rates = {"a": 0.7, "b": 0.4}
     status, evidence = _pipeline(tmp_path).run(
-        _make_candidate(), eval_fn=_eval_fn_with(rates), model_ids=BOTH, promoted_embeddings=[], n_scenes=10
+        _make_candidate(), eval_fn=_eval_fn_with(rates), model_ids=BOTH, n_scenes=10
     )
     assert status == "undecided"
 
@@ -168,7 +163,6 @@ def test_an_undecided_scene_goes_on_from_the_runs_it_has(tmp_path):
         _make_candidate(),
         eval_fn=_eval_fn_with(rates, calls),
         model_ids=BOTH,
-        promoted_embeddings=[],
         previous=json.loads(json.dumps(evidence["runs"])),
     )
     assert status == "promoted"
@@ -179,7 +173,7 @@ def test_an_undecided_scene_goes_on_from_the_runs_it_has(tmp_path):
 
 
 def test_without_new_runs_an_undecided_scene_stays_undecided(tmp_path):
-    kwargs = {"eval_fn": _eval_fn_with({"a": 0.6, "b": 0.4}), "model_ids": BOTH, "promoted_embeddings": []}
+    kwargs = {"eval_fn": _eval_fn_with({"a": 0.6, "b": 0.4}), "model_ids": BOTH}
     _, evidence = _pipeline(tmp_path).run(_make_candidate(), **kwargs)
     status, again = _pipeline(tmp_path).run(_make_candidate(), previous=evidence["runs"], **kwargs)
     assert status == "undecided"
@@ -197,7 +191,7 @@ def test_runs_made_under_other_settings_are_not_added_up(tmp_path):
         "settings": {"max_steps": 60},
     }
     status, evidence = _pipeline(tmp_path).run(
-        _make_candidate(), eval_fn=eval_fn, model_ids=BOTH, promoted_embeddings=[], previous=previous
+        _make_candidate(), eval_fn=eval_fn, model_ids=BOTH, previous=previous
     )
     assert status == "promoted"
     assert calls[0] == ("a", 0, 20)
@@ -210,7 +204,7 @@ def test_more_scenes_and_more_models_need_stronger_evidence(tmp_path):
 
     def decide(models, n_scenes):
         return _pipeline(tmp_path, plan=plan).run(
-            _make_candidate(), eval_fn=_eval_fn_with(rates), model_ids=models, promoted_embeddings=[], n_scenes=n_scenes
+            _make_candidate(), eval_fn=_eval_fn_with(rates), model_ids=models, n_scenes=n_scenes
         )
 
     assert decide(BOTH, 1)[0] == "promoted"
@@ -221,7 +215,7 @@ def test_more_scenes_and_more_models_need_stronger_evidence(tmp_path):
 def test_bad_luck_on_a_few_runs_does_not_reject_a_scene(tmp_path):
     """9 of 20 is below the 50% threshold, but not proof that the model cannot do it."""
     status, evidence = _pipeline(tmp_path, plan=TrialPlan(looks=(20,))).run(
-        _make_candidate(), eval_fn=_eval_fn_with({"a": 0.45, "b": 0.0}), model_ids=BOTH, promoted_embeddings=[]
+        _make_candidate(), eval_fn=_eval_fn_with({"a": 0.45, "b": 0.0}), model_ids=BOTH
     )
     assert (status, list(evidence)) == ("undecided", ["SolvabilityGate", "runs"])
 
@@ -234,7 +228,6 @@ def test_hopeless_and_too_easy_scenes_are_rejected_after_20_runs(tmp_path, rates
         _make_candidate(),
         eval_fn=_eval_fn_with(dict(zip(BOTH, rates, strict=True))),
         model_ids=BOTH,
-        promoted_embeddings=[],
     )
     assert status == "rejected"
     assert list(evidence)[-2] == gate

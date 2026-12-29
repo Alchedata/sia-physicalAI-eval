@@ -407,7 +407,7 @@ A generated `CandidateTask` is promoted to `"promoted"` status only when it pass
 |---|---|---|
 | **Solvability** | At least one AlphaBrain model achieves SR ≥ 0.5 on N=10 trials | SR ≥ 0.5 |
 | **Reproducibility** | The target failure recurs in ≥ 60% of trials for at least one failing model | ≥ 0.6 failure rate |
-| **Non-redundancy** | Cosine similarity between this task embedding and any promoted task < threshold | sim < 0.85 |
+| **Non-redundancy** | Some object stands more than 2 cm, or is turned more than 10°, from where any promoted scene of the same task has it; checked before any run | > 2 cm or > 10° |
 | **Discriminative power** | SR spread between best and worst model ≥ 0.2 on N=20 trials each | Δ SR ≥ 0.2 |
 | **Deployment relevance** | Human reviewer labels the scenario as realistic (async review queue, not blocking) | Approved |
 
@@ -416,9 +416,9 @@ Candidates that fail solvability are **discarded**. Candidates that fail non-red
 **Promotion orchestration**:
 ```
 CandidateTask
+  → RedundancyCheck (object poses against promoted scenes and the rest of the batch; no runs)
   → SolvabilityCheck (runs N=10 trials via AlphaBrain eval loop)
   → ReproducibilityCheck (runs N=20 trials for failing models)
-  → RedundancyCheck (embedding similarity against task DB)
   → DiscriminativePowerCheck (computes SR spread across registered models)
   → HumanReviewQueue (async; does not block automated pipeline)
   → PromotionDecision → write to tasks table
@@ -446,7 +446,6 @@ class CandidateTask:
     mutation_params:  dict          # operator-specific parameters
     promotion_status: str           # "candidate"|"promoted"|"rejected"|"archived"|"deferred"
     created_at:       datetime
-    embedding:        bytes | None  # BGE-M3 encoded instruction (set after creation)
     promotion_evidence: dict        # gate-by-gate pass/fail evidence for audit trail
 ```
 
@@ -736,7 +735,7 @@ critics:
 |---|---|
 | Implement `SolvabilityGate` | Runs N=10 trials via AlphaBrain eval loop |
 | Implement `ReproducibilityGate` | Checks failure recurrence rate |
-| Implement `RedundancyGate` | Task embedding similarity check |
+| Implement `RedundancyGate` | Object pose comparison |
 | Implement `DiscriminativePowerGate` | SR spread across models |
 | Implement `HumanReviewQueue` | Simple JSON queue + CLI review tool |
 | Implement full `PromotionPipeline` | Sequenced gate runner with status logging |
@@ -794,7 +793,6 @@ Following the paper's "evaluator metrics" category:
 | Semantic critic model | GPT-4o-mini Vision or local Qwen2.5-VL | Reuses existing model server; avoids extra infra |
 | Mutation operators | Simulator-level (not generative) | Reproducible; no world model dependency |
 | Promotion automation | Fully automated except human relevance review | Human review is async and non-blocking |
-| Task embedding | Instruction sentence embedding (BGE-M3) | Small, fast, no GPU needed; swappable |
 | Clustering algorithm | DBSCAN | No preset cluster count; handles noise |
 | CLI framework | `tyro` (already used in AlphaBrain eval) | Consistent with existing codebase conventions |
 

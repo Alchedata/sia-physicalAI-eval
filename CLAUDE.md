@@ -39,6 +39,7 @@ src/sepa_eval/
   exporter/       # hard-case export for continual learning
   registry/       # models.yaml-backed model registry
   reporting/      # report generation + heatmaps
+  scenes.py       # how much two scenes differ (used to drop duplicates)
   configs/        # mutation.yaml, eval defaults
 ```
 
