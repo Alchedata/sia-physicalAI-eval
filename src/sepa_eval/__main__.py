@@ -218,16 +218,23 @@ def cmd_run(args) -> int:
         memory.close()
         return 1
 
+    eval_fn, model_ids = _build_real_eval(args, memory)
+
     # Optional mutation operators
     mutation_engine = []
     try:
+        from sepa_eval.mutation.directed_moves import DirectedMoves
         from sepa_eval.mutation.distractor_add import DistractorAdd
         from sepa_eval.mutation.instruction_paraphrase import InstructionParaphrase
         from sepa_eval.mutation.material_swap import MaterialSwap
         from sepa_eval.mutation.pose_perturbation import PosePerturbation
 
+        if args.moves == "directed":
+            moves = DirectedMoves(memory, model_ids, settings=getattr(eval_fn, "settings", None))
+        else:
+            moves = PosePerturbation()
         mutation_engine = [
-            PosePerturbation(),
+            moves,
             DistractorAdd(),
             InstructionParaphrase(),
             MaterialSwap(),
@@ -242,7 +249,6 @@ def cmd_run(args) -> int:
     except ImportError:
         logger.warning("PromotionPipeline not available; promote step will be skipped.")
 
-    eval_fn, model_ids = _build_real_eval(args, memory)
     if eval_fn is not None and promotion_pipeline is not None:
         # Main-thread gate execution: glfw offscreen rendering on macOS
         # crashes (SIGTRAP) when envs are created/stepped from worker threads.
@@ -898,6 +904,13 @@ def _build_parser() -> argparse.ArgumentParser:
     # -- run ------------------------------------------------------------------
     p_run = sub.add_parser("run", help="Run the full 6-step evolution cycle.")
     p_run.add_argument("--config", metavar="PATH", help="Path to orchestrator.yaml")
+    p_run.add_argument(
+        "--moves",
+        choices=["directed", "random"],
+        default="directed",
+        help="How to move objects: 'directed' learns from the scenes judged so far which moves separate the models "
+        "(default), 'random' does not.",
+    )
     _add_real_eval_args(p_run)
     p_run.set_defaults(func=cmd_run)
 

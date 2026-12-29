@@ -44,6 +44,7 @@ SEPA-Eval goes after all three by making the benchmark itself an output of the e
 
 - **Structured trace recording** — every episode writes its observations, actions, outcome, and failure step to a crash-safe SQLite + msgpack store
 - **Failure mining** — heuristic detectors (timeout, out-of-reach, grasp, contact dynamics, recovery, pose, distractor, language) feed into DBSCAN clustering over compact trace embeddings
+- **Directed search** — the next object moves are chosen from what earlier scenes showed, so runs go where one model works and another fails; see [below](#where-the-next-scenes-come-from)
 - **Scenario mutation** — pose perturbation, material swap, distractor injection, instruction paraphrase, and horizon extension operators generate harder task candidates from failure seeds
 - **Critic ensemble** — semantic critic (VLM judge), safety critic (force/collision heuristics), and robustness critic score the failed traces
 - **Error bars** — every success rate comes with a 95% interval, and a scene is accepted only if the gap between two models is unlikely to be chance; close calls end as `undecided` and can get more runs
@@ -78,7 +79,7 @@ src/sepa_eval/
   hooks/          BenchmarkAdapter protocol + LiberoHook, RobocasaHook
   memory/         EvalMemory (SQLite WAL + msgpack trace store), schema
   mining/         FailureStepDetector, DBSCAN clustering, seed extraction
-  mutation/       PosePerturbation, MaterialSwap, DistractorAdd, InstructionParaphrase, HorizonExtension
+  mutation/       DirectedMoves, PosePerturbation, MaterialSwap, DistractorAdd, InstructionParaphrase, HorizonExtension
   critics/        Semantic critic (VLM), safety critic, robustness critic
   promotion/      Validation pipeline, promotion gates, run budget, human review queue
   evalfn/         LIBERO eval_fn and policy adapters (random, WebSocket, AlphaBrain)
@@ -192,6 +193,48 @@ sepa-eval --memory-dir sepa_demo/run-1 export-hard-cases --output hard_cases --f
 For LIBERO, `sepa-eval run --real-eval libero --policy <spec>` wires up the included `eval_fn`, and
 `--real-eval harness` runs any policy that vla-evaluation-harness can serve. Without an `eval_fn`,
 `sepa-eval run` still mines and mutates, but every candidate is deferred, because no gate can check it.
+
+---
+
+## Where the Next Scenes Come From
+
+`sepa-eval run` starts from recorded failures and moves the objects of those scenes. By default the moves are **directed**:
+
+1. It draws 300 random moves that keep objects apart and within the robot's reach.
+2. A random forest learns each model's success rate from the scenes of the same task that were judged before: where the
+   objects stood, how far they were turned, and how far apart they were. Its trees vote on every move: would one model
+   solve this scene, and another mostly fail?
+3. Among the moves with the most votes, it takes the nine that lie farthest from all scenes tried so far.
+
+Until eight scenes of a task have been judged there is nothing to learn from, and it only spreads the moves out. So the
+search gets better when you call `run` again with the same `--memory-dir`. The gates judge every scene on new runs, so a
+wrong guess costs runs but does not lower the bar. `--moves random` turns the search off.
+
+This is how it compares **on simulated success rates, not in a robot simulator**. Every repeat draws a table with five
+objects and a hidden rule for when the weaker model fails. All arms use the same gates and 2,000 runs, about 50 scenes with
+two models. The numbers are promoted scenes, mean of 100 repeats
+([script](https://github.com/Alchedata/sia-physicalAI-eval/blob/main/docs_analysis/scripts/directed_moves.py)):
+
+| The weaker model fails if | random | always far | directed |
+|---|---|---|---|
+| one object is 3 to 6 cm to one side | 4.3 | 11.5 | **31.8** |
+| it is off in two directions at once | 1.7 | 4.5 | **14.7** |
+| it is turned by 10 to 20° | 8.6 | 23.2 | **32.7** |
+| it is close to its neighbour | 2.3 | 3.8 | **16.4** |
+| one side, but a bit further both models fail | 3.2 | 6.2 | **14.8** |
+| it was moved at all | 33.9 | 46.7 | 47.6 |
+| two of these rules for two objects | 6.2 | 14.5 | **32.6** |
+| never: both models are equally good | 0.0 | 0.0 | 0.0 |
+
+"Always far" is random too, but every object may move up to 10 cm and turn up to 30°. That alone does better than the
+mixed distances of `--moves random`, and with half the runs it is as good as directed moves for turned objects. Many of
+the directed scenes are alike: counting only scenes in which the decisive object stands somewhere else, the first row is
+3.9, 9.5, and 18.5. With two rules, directed moves found both in 56% of the repeats, no more often than "always far".
+Whether real policies fail in regions that can be learned like this is not known yet.
+
+The idea of learning from past outcomes with decision trees while keeping test cases apart comes from
+[FATE-VLA](https://github.com/pablovalle/FATE-VLA), and that of testing where the outcome is open from RoboGate. The
+implementation is our own.
 
 ---
 
@@ -365,7 +408,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-On 2026-12-29, on Linux with Python 3.11 and 3.13: **245 passed, 2 skipped** in about 25 seconds. Skipped are a
+On 2026-12-29, on Linux with Python 3.11 and 3.13: **260 passed, 2 skipped** in about 30 seconds. Skipped are a
 placeholder for a live-simulator run and, without the harness, its tests.
 
 `tests/test_contract_real_components.py` and `tests/test_demo.py` assemble the real orchestrator, memory, mining, mutation,
@@ -393,6 +436,7 @@ Known gaps before a real result:
 
 - recording, moving, and settling objects has been tested on a stand-in, not yet in LIBERO itself
 - two scenes with the same objects count as different as soon as one object moved more than 2 cm, whether it matters or not
+- directed moves learn for each task separately, so a suite with ten tasks needs about eight judged scenes in every one
 - objects are moved without regard to the instruction: "the bowl next to the plate" may end up elsewhere
 - `sepa-eval run` does not label failure types by itself; call `FailureClassifier` when you record a trace, as the demo does
 - the classifier's `out_of_reach` rule counts the gripper command, so LIBERO's ±1 gripper actions always trigger it
